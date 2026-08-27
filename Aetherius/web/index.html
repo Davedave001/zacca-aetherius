@@ -793,6 +793,31 @@
     font-style: italic;
   }
 
+  /* ── Full-page wedge views (Clusters/Cascades/Contradictions/Portfolio) ──────── */
+
+  .page-view {
+    display: none;
+  }
+  .page-view .section-label:first-of-type {
+    margin-top: 0;
+  }
+  .page-view .section-label {
+    margin-top: var(--space-5);
+  }
+  .page-view .flag-card {
+    margin-bottom: var(--space-3);
+    cursor: default;
+  }
+  .page-view .flag-card:last-child {
+    margin-bottom: 0;
+  }
+
+  .metrics-grid-4 {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+    gap: var(--space-4);
+  }
+
   /* ── Placeholder view for un-wired tabs ────────────────────────────── */
 
   .placeholder-view {
@@ -1043,9 +1068,37 @@
           </section>
         </div>
 
+        <div id="clusters-view" class="page-view">
+          <section class="panel">
+            <div class="panel-head"><h2>Fraud-Ring Clusters</h2></div>
+            <div id="clusters-content"><p class="body-text">Loading…</p></div>
+          </section>
+        </div>
+
+        <div id="cascades-view" class="page-view">
+          <section class="panel">
+            <div class="panel-head"><h2>SACCO/Chama Cascade Risk</h2></div>
+            <div id="cascades-content"><p class="body-text">Loading…</p></div>
+          </section>
+        </div>
+
+        <div id="contradictions-view" class="page-view">
+          <section class="panel">
+            <div class="panel-head"><h2>Application-vs-Behaviour Contradictions</h2></div>
+            <div id="contradictions-content"><p class="body-text">Loading…</p></div>
+          </section>
+        </div>
+
+        <div id="portfolio-view" class="page-view">
+          <section class="panel">
+            <div class="panel-head"><h2>Portfolio Risk <span class="dim">(Aggregate Only)</span></h2></div>
+            <div id="portfolio-content"><p class="body-text">Loading…</p></div>
+          </section>
+        </div>
+
         <div id="placeholder-view" class="panel placeholder-view">
           <div class="placeholder-title">—</div>
-          <p>This view isn't wired up yet in this first pass — the Queue screen above is the exact-replica build. Ask to extend the console to this tab next.</p>
+          <p>This view isn't wired up yet. Ask to extend the console to this tab next.</p>
         </div>
       </div>
     </main>
@@ -1102,33 +1155,43 @@
     admin: "Admin",
   };
 
+  // Every tab with a real, wired-up view. "admin" has none yet -> falls through to
+  // the generic placeholder, same pattern as before, just no longer the default for
+  // every non-queue tab.
+  const VIEW_ID_BY_TAB = {
+    queue: "queue-view",
+    clusters: "clusters-view",
+    cascades: "cascades-view",
+    contradictions: "contradictions-view",
+    portfolio: "portfolio-view",
+  };
+
   function setActiveTab(tab) {
     document.querySelectorAll("[data-tab]").forEach((el) => {
       el.classList.toggle("active", el.getAttribute("data-tab") === tab);
     });
 
-    const queueView = document.getElementById("queue-view");
-    const placeholder = document.getElementById("placeholder-view");
-
-    if (tab === "queue") {
-      queueView.style.display = "";
-      placeholder.style.display = "none";
-      return;
-    }
     if (tab === "chat") {
       // Chat is a persistent panel within the Queue workspace, not a separate
       // screen — surface it and hand focus to the input, matching the console's
       // "chat stays connected while you work the queue" design.
-      queueView.style.display = "";
-      placeholder.style.display = "none";
+      tab = "queue";
       document.getElementById("chat-input")?.focus();
       document.querySelectorAll('[data-tab="queue"]').forEach((el) => el.classList.add("active"));
-      return;
     }
 
-    queueView.style.display = "none";
-    placeholder.style.display = "block";
-    placeholder.querySelector(".placeholder-title").textContent = TAB_LABELS[tab] || tab;
+    const targetViewId = VIEW_ID_BY_TAB[tab];
+    Object.values(VIEW_ID_BY_TAB).forEach((id) => {
+      document.getElementById(id).style.display = id === targetViewId ? "" : "none";
+    });
+
+    const placeholder = document.getElementById("placeholder-view");
+    if (targetViewId) {
+      placeholder.style.display = "none";
+    } else {
+      placeholder.style.display = "block";
+      placeholder.querySelector(".placeholder-title").textContent = TAB_LABELS[tab] || tab;
+    }
   }
 
   function appendChatMessage(name, text) {
@@ -1366,6 +1429,171 @@
     tiles[2].innerHTML = toMillions(pr.risk_profile.value_at_risk_99);
   }
 
+  // ── Full-page views: same data /v1/console/data already returns in full — the
+  // Queue page only ever showed item [0] of each wedge's results; these pages show
+  // everything, using the same .flag-card/tone-* component the Queue page uses so the
+  // three pages read as one system, not three different UI languages.
+
+  function renderClustersPage(data) {
+    const container = document.getElementById("clusters-content");
+    const rings = data.fraud_ring.rings;
+    if (!rings.length) {
+      container.innerHTML = `<p class="body-text">No fraud-ring clusters detected in the current case.</p>`;
+      return;
+    }
+    container.innerHTML = rings
+      .map((ring) => {
+        const tone = severityTone(ring.severity).tone;
+        const fanout = ring.fanout_values.length
+          ? `<h3 class="section-label">Fan-out values</h3>
+             <ul class="context-list">${ring.fanout_values.map((v) => `<li><span class="icon sm" data-icon="folder"></span>${v}</li>`).join("")}</ul>`
+          : "";
+        return `
+          <article class="flag-card tone-${tone}">
+            <div class="flag-status"><span class="dot"></span>${ring.cluster_id} · ${ring.severity.toUpperCase()}</div>
+            <p class="flag-desc">${ring.distinct_applicants} distinct applicants · shared ${ring.shared_signals.join(", ")}</p>
+            <div class="badges">
+              <span class="badge badge-primary">score ${ring.severity_score}</span>
+              <span class="badge mono">density ${ring.density}</span>
+              <span class="badge mono">cohesion ${ring.algebraic_connectivity}</span>
+            </div>
+            <h3 class="section-label">Members (${ring.member_application_ids.length})</h3>
+            <ul class="context-list">
+              ${ring.member_application_ids.map((id) => `<li><span class="icon sm" data-icon="tag"></span>${id}</li>`).join("")}
+            </ul>
+            ${fanout}
+          </article>`;
+      })
+      .join("");
+    renderIcons(container);
+  }
+
+  function renderCascadesPage(data) {
+    const container = document.getElementById("cascades-content");
+    const cr = data.cascade_risk;
+
+    const cascadeHtml = cr.cascade
+      ? `
+        <div class="details-table">
+          <div class="details-cell"><div class="cell-label">Origin member</div><div class="cell-value">${cr.cascade.origin_member_id}</div></div>
+          <div class="details-cell"><div class="cell-label">Members called</div><div class="cell-value">${cr.cascade.members_called}</div></div>
+        </div>
+        <div class="details-row">
+          <div class="cell-label">KES exposed · waves</div>
+          <div class="cell-value">KES ${cr.cascade.kes_exposed.toLocaleString()} · ${cr.cascade.waves}</div>
+        </div>
+        <p class="body-text">Defaulted members: ${cr.cascade.defaulted_members.join(", ") || "none"}</p>`
+      : `<p class="body-text">No cascade simulated — no members in the current book.</p>`;
+
+    const overExposedHtml = cr.over_exposed.length
+      ? cr.over_exposed
+          .map((e) => {
+            const sevLabel = e.exposure_ratio >= 5 ? "high" : e.exposure_ratio >= 2 ? "elevated" : "watch";
+            const tone = severityTone(sevLabel).tone;
+            return `
+              <article class="flag-card tone-${tone}">
+                <div class="flag-status"><span class="dot"></span>${e.member_id} · ${e.exposure_ratio.toFixed(1)}× exposure</div>
+                <p class="flag-desc">${e.single_point_of_failure ? "Single point of failure" : "Backed by multiple guarantors"} · guarantees ${e.distinct_borrowers} borrower(s)</p>
+                <div class="details-table">
+                  <div class="details-cell"><div class="cell-label">Guaranteed total</div><div class="cell-value">KES ${e.guaranteed_total.toLocaleString()}</div></div>
+                  <div class="details-cell"><div class="cell-label">Capacity (savings)</div><div class="cell-value">KES ${e.capacity.toLocaleString()}</div></div>
+                </div>
+              </article>`;
+          })
+          .join("")
+      : `<p class="body-text">No over-exposed guarantors in the current case.</p>`;
+
+    container.innerHTML = `
+      <h3 class="section-label">Simulated cascade</h3>
+      ${cascadeHtml}
+      <h3 class="section-label">Over-exposed guarantors</h3>
+      ${overExposedHtml}
+      <h3 class="section-label">Capital readiness</h3>
+      <div class="details-table">
+        <div class="details-cell"><div class="cell-label">Resilience grade</div><div class="cell-value">${cr.capital_readiness.resilience_score}</div></div>
+        <div class="details-cell"><div class="cell-label">Coverage ratio</div><div class="cell-value">${cr.capital_readiness.coverage_ratio}</div></div>
+      </div>
+      <div class="details-row">
+        <div class="cell-label">Cascade exposure</div>
+        <div class="cell-value">${cr.capital_readiness.cascade_exposure_pct}%</div>
+      </div>`;
+    renderIcons(container);
+  }
+
+  function renderContradictionsPage(data) {
+    const container = document.getElementById("contradictions-content");
+    const c = data.contradiction;
+
+    const flagsHtml = c.flags.length
+      ? c.flags
+          .map((f) => {
+            const tone = severityTone(f.severity).tone;
+            return `
+              <article class="flag-card tone-${tone}">
+                <div class="flag-status"><span class="dot"></span>${f.reason_code} · ${f.severity.toUpperCase()}</div>
+                <p class="flag-desc">${f.detail}</p>
+              </article>`;
+          })
+          .join("")
+      : `<p class="body-text">No contradictions — stated and observed are consistent for this application.</p>`;
+
+    const contextHtml = c.business_context
+      ? `
+        <h3 class="section-label">Business context</h3>
+        <ul class="context-list">
+          <li><span class="icon sm" data-icon="tag"></span>Business type: ${c.business_context.business_type}</li>
+          <li><span class="icon sm" data-icon="pin"></span>Location: ${c.business_context.location}</li>
+          <li><span class="icon sm" data-icon="folder"></span>Records: ${c.business_context.record_keeping_method}</li>
+        </ul>`
+      : "";
+
+    container.innerHTML = `
+      <h3 class="section-label">Application ${c.application_id}</h3>
+      <div class="details-table">
+        <div class="details-cell"><div class="cell-label">Stated income (mo)</div><div class="cell-value">KES ${c.stated_income_monthly.toLocaleString()}</div></div>
+        <div class="details-cell"><div class="cell-label">Observed inflow (mo)</div><div class="cell-value">KES ${c.observed_inflow_monthly.toLocaleString()}</div></div>
+      </div>
+      ${contextHtml}
+      <h3 class="section-label">Flags (${c.flags.length})</h3>
+      ${flagsHtml}`;
+    renderIcons(container);
+  }
+
+  function renderPortfolioPage(data) {
+    const container = document.getElementById("portfolio-content");
+    const pr = data.portfolio_risk;
+
+    const macroHtml = pr.macro
+      ? `
+        <h3 class="section-label">Macro indicators</h3>
+        <div class="details-table">
+          <div class="details-cell"><div class="cell-label">Inflation</div><div class="cell-value">${pr.macro.inflation_rate_pct}%</div></div>
+          <div class="details-cell"><div class="cell-label">CBK policy rate</div><div class="cell-value">${pr.macro.cbk_policy_rate_pct}%</div></div>
+        </div>`
+      : `<p class="body-text">No macro adjustment applied — simulation ran on the raw, unadjusted mean PD.</p>`;
+
+    const toMillions = (v) => `${(v / 1e6).toFixed(1)} <span class="unit">M KES</span>`;
+
+    container.innerHTML = `
+      <h3 class="section-label">Assumptions</h3>
+      <div class="details-table">
+        <div class="details-cell"><div class="cell-label">Loans</div><div class="cell-value">${pr.assumptions.n_loans.toLocaleString()}</div></div>
+        <div class="details-cell"><div class="cell-label">Avg loan size</div><div class="cell-value">KES ${pr.assumptions.avg_loan_size.toLocaleString()}</div></div>
+      </div>
+      <div class="details-table">
+        <div class="details-cell"><div class="cell-label">Mean PD</div><div class="cell-value">${(pr.assumptions.mean_pd * 100).toFixed(1)}%</div></div>
+        <div class="details-cell"><div class="cell-label">Loss given default</div><div class="cell-value">${(pr.assumptions.loss_given_default * 100).toFixed(0)}%</div></div>
+      </div>
+      ${macroHtml}
+      <h3 class="section-label">Simulated risk profile</h3>
+      <div class="metrics-grid-4">
+        <div class="metric-tile"><div class="metric-label">Macro-adjusted PD</div><div class="metric-value">${(pr.risk_profile.macro_adjusted_mean_pd * 100).toFixed(2)}%</div></div>
+        <div class="metric-tile"><div class="metric-label">Expected loss</div><div class="metric-value">${toMillions(pr.risk_profile.expected_loss)}</div></div>
+        <div class="metric-tile"><div class="metric-label">VaR 95</div><div class="metric-value">${toMillions(pr.risk_profile.value_at_risk_95)}</div></div>
+        <div class="metric-tile"><div class="metric-label">VaR 99</div><div class="metric-value">${toMillions(pr.risk_profile.value_at_risk_99)}</div></div>
+      </div>`;
+  }
+
   async function loadConsoleData() {
     try {
       const response = await fetch("/v1/console/data");
@@ -1373,6 +1601,10 @@
       const data = await response.json();
       renderQueue(data);
       renderPortfolio(data);
+      renderClustersPage(data);
+      renderCascadesPage(data);
+      renderContradictionsPage(data);
+      renderPortfolioPage(data);
     } catch (err) {
       console.warn("Live console data unavailable, showing static example:", err);
     }
