@@ -92,6 +92,40 @@ def grant_consent(
     }
 
 
+def get_consent(subject_pseudo_id: str) -> dict[str, Any]:
+    """The current record for a subject (None if never granted) plus its full,
+    append-only grant/revoke history — the Admin tab's consent lookup."""
+    record = consent_store.get(subject_pseudo_id)
+    history = consent_store.history(subject_pseudo_id)
+    return {
+        "record": (
+            {
+                "subject_pseudo_id": record.subject_pseudo_id,
+                "lawful_basis": record.lawful_basis,
+                "scope": record.scope,
+                "granted": record.granted,
+                "expires_at": record.expires_at.isoformat() if record.expires_at else None,
+            }
+            if record is not None
+            else None
+        ),
+        "history": [
+            {
+                "action": event.action,
+                "lawful_basis": event.lawful_basis,
+                "scope": event.scope,
+                "expires_at": event.expires_at.isoformat() if event.expires_at else None,
+                "at": event.at.isoformat(),
+            }
+            for event in history
+        ],
+    }
+
+
+def revoke_consent(subject_pseudo_id: str) -> None:
+    consent_store.revoke(subject_pseudo_id)
+
+
 # ── Persisted case book (uploaded sections override the built-in example) ────────────────
 
 

@@ -260,6 +260,48 @@ async def _console_consent_grant(request: Request):
         return JSONResponse({"status": "error", "detail": str(e)}, status_code=400)
     except Exception as e:
         return JSONResponse({"status": "error", "detail": str(e)}, status_code=500)
+
+
+@api_app.get("/v1/console/consent/{subject_id}")
+async def _console_consent_lookup(subject_id: str):
+    """Admin tab consent lookup — current record (None if never granted) plus the
+    full append-only grant/revoke history for that subject."""
+    try:
+        from console_data import get_consent
+
+        return get_consent(subject_id)
+    except Exception as e:
+        return JSONResponse({"status": "error", "detail": str(e)}, status_code=500)
+
+
+@api_app.post("/v1/console/consent/revoke")
+async def _console_consent_revoke(request: Request):
+    """Admin tab consent revoke. Same no-auth caveat as the grant endpoint above."""
+    try:
+        from console_data import revoke_consent
+
+        payload = await request.json()
+        subject_pseudo_id = payload.get("subject_pseudo_id")
+        if not subject_pseudo_id:
+            raise ValueError("subject_pseudo_id is required")
+        revoke_consent(subject_pseudo_id)
+        return {"status": "ok"}
+    except ValueError as e:
+        return JSONResponse({"status": "error", "detail": str(e)}, status_code=400)
+    except Exception as e:
+        return JSONResponse({"status": "error", "detail": str(e)}, status_code=500)
+
+
+@api_app.get("/v1/console/ingestion/status")
+async def _console_ingestion_status():
+    """Admin tab automated-ingestion panel — what's watched, how often, and the most
+    recent processed/rejected files with their outcomes."""
+    try:
+        from case_ingestion_poller import get_ingestion_status
+
+        return get_ingestion_status()
+    except Exception as e:
+        return JSONResponse({"status": "error", "detail": str(e)}, status_code=500)
 # ── End Zacca-DCS console routes ───────────────────────────────────────────────
 
 # Ensure the mind's internal structure is ready

@@ -818,6 +818,79 @@
     gap: var(--space-4);
   }
 
+  /* ── Admin forms ───────────────────────────────────────────────────── */
+
+  .admin-form {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    max-width: 480px;
+    margin-bottom: var(--space-4);
+  }
+  .form-row {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+  }
+  .form-row.inline {
+    flex-direction: row;
+    align-items: center;
+    max-width: 480px;
+    margin-bottom: var(--space-4);
+  }
+  .form-row label {
+    font-size: 12px;
+    color: var(--text-dim);
+    font-weight: 500;
+  }
+  .form-row input[type="text"],
+  .form-row input[type="date"],
+  .form-row select {
+    background: var(--surface-2);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-sm);
+    padding: var(--space-2) var(--space-3);
+    color: var(--text);
+    font-size: 13px;
+    font-family: inherit;
+  }
+  .form-row.inline input[type="text"] {
+    flex: 1;
+  }
+  .form-row input:focus,
+  .form-row select:focus {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+  }
+  .checkbox-group {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-3);
+  }
+  .checkbox-group label {
+    display: flex;
+    align-items: center;
+    gap: var(--space-1);
+    font-size: 12px;
+    color: var(--text-dim);
+    font-weight: 400;
+    cursor: pointer;
+  }
+  .admin-result {
+    font-family: "IBM Plex Mono", monospace;
+    font-size: 12px;
+    padding: var(--space-3);
+    border-radius: var(--radius-sm);
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    margin-bottom: var(--space-4);
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+  .admin-result:empty {
+    display: none;
+  }
+
   /* ── Placeholder view for un-wired tabs ────────────────────────────── */
 
   .placeholder-view {
@@ -1096,6 +1169,52 @@
           </section>
         </div>
 
+        <div id="admin-view" class="page-view">
+          <section class="panel">
+            <div class="panel-head"><h2>Admin</h2></div>
+
+            <h3 class="section-label">Grant Consent</h3>
+            <form id="consent-grant-form" class="admin-form">
+              <div class="form-row">
+                <label for="grant-subject-id">Subject ID</label>
+                <input type="text" id="grant-subject-id" placeholder="e.g. C0450" required />
+              </div>
+              <div class="form-row">
+                <label for="grant-lawful-basis">Lawful basis</label>
+                <select id="grant-lawful-basis">
+                  <option value="consent">consent</option>
+                  <option value="contract">contract</option>
+                </select>
+              </div>
+              <div class="form-row">
+                <label>Scope</label>
+                <div class="checkbox-group">
+                  <label><input type="checkbox" name="grant-scope" value="fraud_ring" checked /> fraud_ring</label>
+                  <label><input type="checkbox" name="grant-scope" value="cascade_risk" checked /> cascade_risk</label>
+                  <label><input type="checkbox" name="grant-scope" value="contradiction" checked /> contradiction</label>
+                  <label><input type="checkbox" name="grant-scope" value="portfolio_risk" checked /> portfolio_risk</label>
+                </div>
+              </div>
+              <div class="form-row">
+                <label for="grant-expires-at">Expires at (optional)</label>
+                <input type="date" id="grant-expires-at" />
+              </div>
+              <button type="submit" class="btn-outline" style="align-self: flex-start">Grant Consent</button>
+            </form>
+            <div id="consent-grant-result" class="admin-result"></div>
+
+            <h3 class="section-label">Look Up / Revoke Consent</h3>
+            <div class="form-row inline">
+              <input type="text" id="lookup-subject-id" placeholder="Subject ID" />
+              <button id="lookup-consent-btn" class="btn-outline">Look Up</button>
+            </div>
+            <div id="consent-lookup-result"></div>
+
+            <h3 class="section-label">Automated Ingestion</h3>
+            <div id="ingestion-status"><p class="body-text">Loading…</p></div>
+          </section>
+        </div>
+
         <div id="placeholder-view" class="panel placeholder-view">
           <div class="placeholder-title">—</div>
           <p>This view isn't wired up yet. Ask to extend the console to this tab next.</p>
@@ -1164,6 +1283,7 @@
     cascades: "cascades-view",
     contradictions: "contradictions-view",
     portfolio: "portfolio-view",
+    admin: "admin-view",
   };
 
   function setActiveTab(tab) {
@@ -1615,6 +1735,116 @@
     }
   }
 
+  // ── Admin: consent grant/lookup/revoke, ingestion status ─────────────────────────
+
+  function collectGrantScope() {
+    return Array.from(document.querySelectorAll('input[name="grant-scope"]:checked')).map((cb) => cb.value);
+  }
+
+  async function handleGrantConsent(e) {
+    e.preventDefault();
+    const resultEl = document.getElementById("consent-grant-result");
+    const subjectId = document.getElementById("grant-subject-id").value.trim();
+    if (!subjectId) return;
+
+    const body = {
+      subject_pseudo_id: subjectId,
+      lawful_basis: document.getElementById("grant-lawful-basis").value,
+      scope: collectGrantScope(),
+    };
+    const expiresRaw = document.getElementById("grant-expires-at").value;
+    if (expiresRaw) body.expires_at = new Date(expiresRaw).toISOString();
+
+    try {
+      const response = await fetch("/v1/console/consent/grant", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      const data = await response.json();
+      if (!response.ok || data.status !== "ok") throw new Error(data.detail || "grant failed");
+      resultEl.textContent = `Granted for "${data.record.subject_pseudo_id}": ${data.record.lawful_basis}, scope [${data.record.scope.join(", ")}]${data.record.expires_at ? ", expires " + data.record.expires_at : ""}.`;
+    } catch (err) {
+      resultEl.textContent = `Error: ${err.message}`;
+    }
+  }
+
+  function renderConsentLookup(subjectId, data) {
+    const resultEl = document.getElementById("consent-lookup-result");
+    if (!data.record) {
+      resultEl.innerHTML = `<p class="body-text">No consent record for "${subjectId}".</p>`;
+      return;
+    }
+    const r = data.record;
+    const historyHtml = data.history.length
+      ? data.history
+          .map((h) => `<li><span class="mono">${h.at}</span> — ${h.action}${h.scope ? " (" + h.scope.join(", ") + ")" : ""}</li>`)
+          .join("")
+      : "<li>No history.</li>";
+
+    resultEl.innerHTML = `
+      <div class="details-table">
+        <div class="details-cell"><div class="cell-label">Granted</div><div class="cell-value">${r.granted ? "yes" : "no"}</div></div>
+        <div class="details-cell"><div class="cell-label">Lawful basis</div><div class="cell-value">${r.lawful_basis}</div></div>
+      </div>
+      <div class="details-row"><div class="cell-label">Scope</div><div class="cell-value">${r.scope.join(", ")}</div></div>
+      ${r.expires_at ? `<div class="details-row"><div class="cell-label">Expires</div><div class="cell-value">${r.expires_at}</div></div>` : ""}
+      <h4 class="section-label">History</h4>
+      <ul class="context-list">${historyHtml}</ul>
+      ${r.granted ? `<button class="btn-outline" id="revoke-consent-btn">Revoke</button>` : ""}`;
+
+    const revokeBtn = document.getElementById("revoke-consent-btn");
+    if (revokeBtn) {
+      revokeBtn.addEventListener("click", async () => {
+        await fetch("/v1/console/consent/revoke", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ subject_pseudo_id: subjectId }),
+        });
+        handleLookupConsent();
+      });
+    }
+  }
+
+  async function handleLookupConsent() {
+    const subjectId = document.getElementById("lookup-subject-id").value.trim();
+    const resultEl = document.getElementById("consent-lookup-result");
+    if (!subjectId) return;
+    try {
+      const response = await fetch(`/v1/console/consent/${encodeURIComponent(subjectId)}`);
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || "lookup failed");
+      renderConsentLookup(subjectId, data);
+    } catch (err) {
+      resultEl.innerHTML = `<p class="body-text">Error: ${err.message}</p>`;
+    }
+  }
+
+  function renderIngestionStatus(status) {
+    const container = document.getElementById("ingestion-status");
+    const fileRow = (f) => {
+      const summary = f.result.status === "ok" ? (f.result.ingested || []).join("; ") : f.result.detail || "unknown";
+      return `<li><span class="mono">${f.filename}</span> — ${summary}</li>`;
+    };
+    container.innerHTML = `
+      <p class="body-text">Watching <span class="mono">${status.incoming_dir}</span> every ${status.poll_interval_seconds}s.</p>
+      <h4 class="section-label">Recently processed (${status.processed.length})</h4>
+      <ul class="context-list">${status.processed.map(fileRow).join("") || "<li>None yet.</li>"}</ul>
+      <h4 class="section-label">Recently rejected (${status.rejected.length})</h4>
+      <ul class="context-list">${status.rejected.map(fileRow).join("") || "<li>None yet.</li>"}</ul>`;
+  }
+
+  async function loadIngestionStatus() {
+    const container = document.getElementById("ingestion-status");
+    try {
+      const response = await fetch("/v1/console/ingestion/status");
+      if (!response.ok) throw new Error("HTTP " + response.status);
+      renderIngestionStatus(await response.json());
+    } catch (err) {
+      container.innerHTML = `<p class="body-text">Ingestion status unavailable: ${err.message}</p>`;
+    }
+  }
+
   // Case-file upload (the chat panel's paperclip) — matches the one-pager's own
   // description of the local-agent UI: "ingest documents (loan applications,
   // statements, guarantor forms)". Expects the JSON shape documented in
@@ -1677,5 +1907,15 @@
     document.getElementById("chat-input").addEventListener("keydown", (e) => {
       if (e.key === "Enter") sendChatMessage();
     });
+
+    document.getElementById("consent-grant-form").addEventListener("submit", handleGrantConsent);
+    document.getElementById("lookup-consent-btn").addEventListener("click", handleLookupConsent);
+    document.getElementById("lookup-subject-id").addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        handleLookupConsent();
+      }
+    });
+    loadIngestionStatus();
   });
 </script>

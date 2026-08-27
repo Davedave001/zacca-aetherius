@@ -15,12 +15,14 @@ already sitting in a directory, never reaches out to a network endpoint itself.
 
 from __future__ import annotations
 
+import datetime
 import json
 import os
 import shutil
 import threading
 import time
 import traceback
+from typing import Any
 
 INCOMING_DIR = os.environ.get("CASE_INGESTION_DIR", "/data/incoming")
 PROCESSED_DIR = os.path.join(INCOMING_DIR, "processed")
@@ -75,3 +77,43 @@ def _poll_loop() -> None:
 
 def start_case_ingestion_poller() -> None:
     threading.Thread(target=_poll_loop, daemon=True).start()
+
+
+def _recent_results(directory: str, *, limit: int) -> list[dict[str, Any]]:
+    if not os.path.isdir(directory):
+        return []
+    entries: list[dict[str, Any]] = []
+    for filename in os.listdir(directory):
+        if filename.endswith(".result.json"):
+            continue
+        file_path = os.path.join(directory, filename)
+        result_path = file_path + ".result.json"
+        result: dict[str, Any] = {}
+        if os.path.exists(result_path):
+            try:
+                with open(result_path, "r", encoding="utf-8") as f:
+                    result = json.load(f)
+            except Exception:
+                result = {"status": "unknown"}
+        entries.append(
+            {
+                "filename": filename,
+                "modified_at": datetime.datetime.fromtimestamp(
+                    os.path.getmtime(file_path), tz=datetime.timezone.utc
+                ).isoformat(),
+                "result": result,
+            }
+        )
+    entries.sort(key=lambda e: e["modified_at"], reverse=True)
+    return entries[:limit]
+
+
+def get_ingestion_status(*, limit: int = 20) -> dict[str, Any]:
+    """The Admin tab's automated-ingestion panel: what's being watched, how often, and
+    the most recent processed/rejected files with their outcomes."""
+    return {
+        "incoming_dir": INCOMING_DIR,
+        "poll_interval_seconds": POLL_INTERVAL_SECONDS,
+        "processed": _recent_results(PROCESSED_DIR, limit=limit),
+        "rejected": _recent_results(REJECTED_DIR, limit=limit),
+    }
