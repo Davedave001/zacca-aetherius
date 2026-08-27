@@ -17,6 +17,7 @@ a separate server. There is no independently deployable "API-only" build — dep
 | `GET /` | the console (`web/index.html`) — the primary UI |
 | `POST /v1/chat` | real chat — calls `runtime.chat_and_update()`, the same function the Gradio Chat tab uses |
 | `GET /v1/console/data` | Queue/Clusters/Cascades/Contradictions/Portfolio data — computed by actually running the `zacca_dcs` wedges in-process (see below), not hardcoded |
+| `POST /v1/console/upload` | ingest a case file (the chat panel's paperclip button) — see "Uploading a real case" below |
 | `/gradio` | the full original Gradio tab interface (chat, telemetry, chess, creative suite, memory explorer, control panel, CDDA, etc.) — unchanged, just no longer the default landing page |
 | `/substrate/*` | the Substrate bridge endpoints (heartbeat/memory/register/think/status), gated by `SUBSTRATE_SECRET` |
 
@@ -34,13 +35,49 @@ imported directly by `console_data.py`, which actually calls
 before pushing — ran the exact copy through Python and confirmed the computed severity
 bands, cascade numbers, and portfolio VaR figures, not just that it imports cleanly.
 
-**The caveat:** the *input* to those computations is a fixed example case book
-(`console_data.py`'s `_example_*` functions), not a live lender data feed — there is no
-real connector wired up yet (Build Phase 1's own "real per-pilot data source" gap, see
-`PHASES.md`). What's real is the computation; the input is still a demo scenario. The
-console's JS fetches this on page load and overwrites the static example markup with it;
-if the fetch fails for any reason (e.g. viewing `web/index.html` outside this container,
-with no backend behind it), the original static markup stays visible as a fallback.
+**The caveat:** by default, the *input* to those computations is a fixed example case
+book (`console_data.py`'s `_default_*` functions), not a live lender data feed. Uploading
+a real case file (below) replaces this, section by section — but there is still no
+automated connector to a lender's live system (Build Phase 1's own "real per-pilot data
+source" gap, see `PHASES.md`); every case currently gets in via a human uploading a file.
+The console's JS fetches `/v1/console/data` on page load and overwrites the static
+example markup with it; if the fetch fails for any reason (e.g. viewing `web/index.html`
+outside this container, with no backend behind it), the original static markup stays
+visible as a fallback.
+
+## Uploading a real case
+
+Click the paperclip in the Chat panel and pick a `.json` file shaped like
+`example_case_upload.json` (included in this directory — a genuine, verified-computing
+contradiction case, not a placeholder). The payload is one JSON object with any of these
+top-level keys; sections you omit keep whatever they were before (the example, or a
+prior upload) rather than resetting:
+
+```json
+{
+  "fraud_ring":     { "applications": [...], "signals": [...] },
+  "cascade_risk":   { "members": [...], "loans": [...], "links": [...], "origin_member_id": "M1" },
+  "contradiction":  { "stated": {...}, "observed": {...}, "business_context": {...} },
+  "portfolio_risk": { "assumptions": {...}, "macro": {...} }
+}
+```
+
+Field names match the Pydantic schemas exactly — `zacca_dcs/wedges/*/schema.py` and
+`zacca_dcs/portfolio_risk/schema.py` are the source of truth; a field typo returns a 400
+naming which section and field failed, not a silent wrong answer. `cascade_risk`'s
+`origin_member_id` and `portfolio_risk`'s `macro` are both optional: omit the origin and
+the console simulates the single most fragile member's default automatically
+(`most_fragile()`); omit `macro` and the portfolio simulation runs on the raw, unadjusted
+`mean_pd`.
+
+Persisted at `/data/console_case_book.json` — survives a container restart, resets only
+if you upload a new value for that section or the volume is wiped.
+
+**Known gap, stated plainly:** there is no per-borrower consent gate on this upload path.
+`governance.consent`'s `ConsentRecord` model assumes a lawful-basis record already exists
+per subject — the console has no such record store yet, so building a real gate here
+would be a placeholder check, not a real one. Treat this as a staff working file for
+manual case review, not a production ingestion pipeline, until that's built properly.
 
 **Keeping the copy in sync:** `zacca_dcs/` here is a plain file copy of
 `../src/zacca_dcs`, made necessary because Coolify's Docker build context is

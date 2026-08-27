@@ -1002,7 +1002,8 @@
                 </div>
               </div>
               <div class="chat-input-bar">
-                <span class="icon" data-icon="paperclip"></span>
+                <span class="icon" data-icon="paperclip" id="case-upload-trigger" title="Upload a case file (JSON)"></span>
+                <input type="file" id="case-upload-input" accept=".json,application/json" style="display: none" />
                 <input type="text" id="chat-input" placeholder="Type a question or upload a document…" />
                 <button class="send-btn" id="chat-send"><span class="icon" data-icon="send"></span></button>
               </div>
@@ -1377,9 +1378,49 @@
     }
   }
 
+  // Case-file upload (the chat panel's paperclip) — matches the one-pager's own
+  // description of the local-agent UI: "ingest documents (loan applications,
+  // statements, guarantor forms)". Expects the JSON shape documented in
+  // Aetherius/DEPLOYMENT.md (one or more of: fraud_ring, cascade_risk,
+  // contradiction, portfolio_risk) — not an arbitrary PDF/statement upload yet.
+  async function handleCaseFileUpload(file) {
+    let payload;
+    try {
+      payload = JSON.parse(await file.text());
+    } catch (err) {
+      appendChatMessage("Agent", `Couldn't read "${file.name}" as JSON: ${err.message}`);
+      return;
+    }
+
+    try {
+      const response = await fetch("/v1/console/upload", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const result = await response.json();
+      if (!response.ok || result.status !== "ok") {
+        throw new Error(result.detail || "upload rejected");
+      }
+      appendChatMessage("Agent", `Ingested ${file.name} — ${result.ingested.join("; ")}. Queue updated.`);
+      await loadConsoleData();
+    } catch (err) {
+      appendChatMessage("Agent", `Couldn't ingest "${file.name}": ${err.message}`);
+    }
+  }
+
   document.addEventListener("DOMContentLoaded", () => {
     renderIcons();
     loadConsoleData();
+
+    document.getElementById("case-upload-trigger").addEventListener("click", () => {
+      document.getElementById("case-upload-input").click();
+    });
+    document.getElementById("case-upload-input").addEventListener("change", (e) => {
+      const file = e.target.files[0];
+      if (file) handleCaseFileUpload(file);
+      e.target.value = ""; // allow re-selecting the same file name later
+    });
 
     document.addEventListener("click", (e) => {
       const trigger = e.target.closest("[data-tab]");

@@ -1,0 +1,15 @@
+{
+  "contradiction": {
+    "stated": {
+      "application_id": "C0450",
+      "stated_income_monthly": 220000,
+      "stated_employer": "Nairobi Traders Ltd"
+    },
+    "observed": {
+      "application_id": "C0450",
+      "mpesa_inflow_monthly": 65000,
+      "payroll_reference_present": false,
+      "counterparty_consistency": 0.18
+    }
+  }
+}

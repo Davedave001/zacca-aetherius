@@ -192,9 +192,9 @@ async def _console_chat(request: Request):
 @api_app.get("/v1/console/data")
 async def _console_data():
     """Queue/Detail/Portfolio data for the console — computed by actually running the
-    Zacca-DCS wedges (zacca_dcs/, copied into this build context) against a fixed
-    example case book. Real computation, example input — see console_data.py's own
-    docstring; there is no live lender data connector wired up yet.
+    Zacca-DCS wedges (zacca_dcs/, copied into this build context) against whichever
+    case is currently loaded: an uploaded case (POST /v1/console/upload) if one
+    exists, otherwise the built-in example. See console_data.py's own docstring.
     """
     try:
         from console_data import build_console_data
@@ -202,6 +202,25 @@ async def _console_data():
         return build_console_data()
     except Exception as e:
         return JSONResponse({"error": str(e)}, status_code=500)
+
+
+@api_app.post("/v1/console/upload")
+async def _console_upload(request: Request):
+    """Ingest an uploaded case file — the console's paperclip attach button posts
+    here. Accepts one or more of the top-level sections (fraud_ring, cascade_risk,
+    contradiction, portfolio_risk); sections omitted from the payload keep whatever
+    they were before. Persisted to /data so it survives a container restart.
+    """
+    try:
+        from console_data import save_case_book
+
+        payload = await request.json()
+        summary = save_case_book(payload)
+        return {"status": "ok", **summary}
+    except ValueError as e:
+        return JSONResponse({"status": "error", "detail": str(e)}, status_code=400)
+    except Exception as e:
+        return JSONResponse({"status": "error", "detail": str(e)}, status_code=500)
 # ── End Zacca-DCS console routes ───────────────────────────────────────────────
 
 # Ensure the mind's internal structure is ready
