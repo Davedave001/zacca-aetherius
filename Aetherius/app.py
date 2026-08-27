@@ -59,7 +59,11 @@ def engage_system_level_logging():
 # Run the initializer immediately on boot
 engage_system_level_logging()
 import shutil
-shutil.rmtree("/data/LivePatches/src", ignore_errors=False)
+# ignore_errors=True: on a fresh /data volume (first boot ever) this path doesn't exist
+# yet — services.code_shim (imported below) creates it. `False` here crashed the whole
+# app with FileNotFoundError on any brand-new deployment; existing-Space behavior
+# (clearing stale patches when the dir IS present) is unchanged.
+shutil.rmtree("/data/LivePatches/src", ignore_errors=True)
 sys.stdout = open('/data/container.log', 'a', buffering=1)
 sys.stderr = sys.stdout
 
