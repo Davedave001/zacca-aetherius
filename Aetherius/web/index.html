@@ -1182,7 +1182,12 @@
 
     const targetViewId = VIEW_ID_BY_TAB[tab];
     Object.values(VIEW_ID_BY_TAB).forEach((id) => {
-      document.getElementById(id).style.display = id === targetViewId ? "" : "none";
+      // Explicit "block", not "" — clearing an inline style only falls back to the
+      // CSS cascade, and .page-view's own stylesheet rule is `display: none`. An
+      // empty string here would silently leave every non-Queue tab hidden regardless
+      // of this JS "succeeding" — exactly the bug this comment is here to prevent
+      // someone reintroducing.
+      document.getElementById(id).style.display = id === targetViewId ? "block" : "none";
     });
 
     const placeholder = document.getElementById("placeholder-view");
