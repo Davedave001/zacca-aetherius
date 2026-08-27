@@ -293,7 +293,7 @@
 
   .main-grid {
     display: grid;
-    grid-template-columns: 0.85fr 0.95fr 1.35fr 0.85fr;
+    grid-template-columns: 0.9fr 1.4fr 0.9fr;
     gap: var(--space-5);
     align-items: start;
   }
@@ -499,31 +499,6 @@
   }
   .view-all:hover {
     text-decoration: underline;
-  }
-
-  /* ── Detail column ─────────────────────────────────────────────────── */
-
-  .detail-title {
-    font-size: 16px;
-    font-weight: 600;
-    margin-bottom: var(--space-4);
-  }
-
-  .flag-headline {
-    display: flex;
-    align-items: center;
-    gap: var(--space-2);
-    color: var(--warning);
-    font-weight: 600;
-    font-size: 14px;
-    margin-bottom: var(--space-3);
-  }
-  .flag-headline .icon {
-    color: var(--warning);
-  }
-  .flag-headline .dim {
-    color: var(--text-dim);
-    font-weight: 500;
   }
 
   .body-text {
@@ -1094,54 +1069,6 @@
               <a href="#" class="view-all">View all flagged items <span class="icon sm" data-icon="arrow"></span></a>
             </section>
 
-            <!-- Application detail -->
-            <section class="panel detail-panel">
-              <h2 class="detail-title">Application B0117</h2>
-
-              <div class="flag-headline">
-                <span class="icon" data-icon="contradictions"></span>
-                <span>INCOME_GT_INFLOW <span class="dim">(elevated)</span></span>
-              </div>
-              <p class="body-text">
-                Stated income <span class="mono">KES 180,000</span>/mo is <span class="mono">2.3×</span> observed
-                M-Pesa inflow <span class="mono">KES 78,000</span>/mo.
-                <em>(seasonally adjusted for this business's known low season.)</em>
-              </p>
-
-              <h3 class="section-label">Business context</h3>
-              <ul class="context-list">
-                <li><span class="icon sm" data-icon="tag"></span>Business type: food_vendor</li>
-                <li><span class="icon sm" data-icon="pin"></span>Location: Kajiado</li>
-                <li><span class="icon sm" data-icon="folder"></span>Records: notebook records</li>
-                <li>
-                  <span class="icon sm" data-icon="eye"></span>Confidence: 0.5 — record-keeping reliability, not a
-                  verdict
-                </li>
-              </ul>
-
-              <h3 class="section-label">Details</h3>
-              <div class="details-table">
-                <div class="details-cell">
-                  <div class="cell-label">Stated income (mo)</div>
-                  <div class="cell-value">KES 180,000</div>
-                </div>
-                <div class="details-cell">
-                  <div class="cell-label">Observed M-Pesa inflow (mo)</div>
-                  <div class="cell-value">KES 78,000</div>
-                </div>
-              </div>
-              <div class="details-row">
-                <div class="cell-label">Ratio</div>
-                <div class="cell-value">2.3×</div>
-              </div>
-
-              <h3 class="section-label">Related evidence</h3>
-              <div class="evidence-row">
-                <div class="cell-label mono">Audit trail n0089</div>
-                <button class="btn-outline">View audit trail</button>
-              </div>
-            </section>
-
             <!-- Connectivity graph -->
             <section class="panel graph-panel">
               <div class="panel-head">
@@ -1581,80 +1508,9 @@
     return items;
   }
 
-  function renderDetail(kind, data) {
-    const panel = document.querySelector(".detail-panel");
-    if (kind === "contradiction") {
-      const c = data.contradiction;
-      const flag = c.flags[0];
-      panel.innerHTML = `
-        <h2 class="detail-title">Application ${c.application_id}</h2>
-        <div class="flag-headline">
-          <span class="icon" data-icon="contradictions"></span>
-          <span>${flag.reason_code} <span class="dim">(${flag.severity})</span></span>
-        </div>
-        <p class="body-text">${flag.detail}</p>
-        <h3 class="section-label">Business context</h3>
-        <ul class="context-list">
-          <li><span class="icon sm" data-icon="tag"></span>Business type: ${c.business_context.business_type}</li>
-          <li><span class="icon sm" data-icon="pin"></span>Location: ${c.business_context.location}</li>
-          <li><span class="icon sm" data-icon="folder"></span>Records: ${c.business_context.record_keeping_method} records</li>
-        </ul>
-        <h3 class="section-label">Details</h3>
-        <div class="details-table">
-          <div class="details-cell"><div class="cell-label">Stated income (mo)</div><div class="cell-value">KES ${c.stated_income_monthly.toLocaleString()}</div></div>
-          <div class="details-cell"><div class="cell-label">Observed M-Pesa inflow (mo)</div><div class="cell-value">KES ${c.observed_inflow_monthly.toLocaleString()}</div></div>
-        </div>
-        <h3 class="section-label">Related evidence</h3>
-        <div class="evidence-row">
-          <div class="cell-label mono">Computed live — zacca_dcs.wedges.contradiction</div>
-          <button class="btn-outline">View audit trail</button>
-        </div>`;
-    } else if (kind === "fraud_ring") {
-      const ring = data.fraud_ring.rings[0];
-      panel.innerHTML = `
-        <h2 class="detail-title">Cluster ${ring.cluster_id}</h2>
-        <div class="flag-headline">
-          <span class="icon" data-icon="clusters"></span>
-          <span>${ring.distinct_applicants} distinct applicants <span class="dim">(${ring.severity})</span></span>
-        </div>
-        <p class="body-text">Shared signals: ${ring.shared_signals.join(", ")}. Density ${ring.density}, algebraic connectivity ${ring.algebraic_connectivity}.</p>
-        <h3 class="section-label">Members</h3>
-        <ul class="context-list">
-          ${ring.member_application_ids.map((id) => `<li><span class="icon sm" data-icon="tag"></span>${id}</li>`).join("")}
-        </ul>
-        <h3 class="section-label">Details</h3>
-        <div class="details-table">
-          <div class="details-cell"><div class="cell-label">Severity score</div><div class="cell-value">${ring.severity_score}</div></div>
-          <div class="details-cell"><div class="cell-label">Fan-out values</div><div class="cell-value">${ring.fanout_values.length}</div></div>
-        </div>
-        <h3 class="section-label">Related evidence</h3>
-        <div class="evidence-row">
-          <div class="cell-label mono">Computed live — zacca_dcs.wedges.fraud_ring</div>
-          <button class="btn-outline">View audit trail</button>
-        </div>`;
-    } else if (kind === "cascade_risk") {
-      const cr = data.cascade_risk;
-      const exposure = cr.over_exposed[0];
-      panel.innerHTML = `
-        <h2 class="detail-title">SACCO member ${exposure.member_id}</h2>
-        <div class="flag-headline">
-          <span class="icon" data-icon="cascades"></span>
-          <span>Over-exposed guarantor <span class="dim">(${exposure.exposure_ratio.toFixed(1)}×)</span></span>
-        </div>
-        <p class="body-text">Simulated default of ${cr.cascade.origin_member_id} calls ${cr.cascade.members_called} member(s), KES ${cr.cascade.kes_exposed.toLocaleString()} exposed across ${cr.cascade.waves} wave(s). Defaulted: ${cr.cascade.defaulted_members.join(", ") || "none"}.</p>
-        <h3 class="section-label">Details</h3>
-        <div class="details-table">
-          <div class="details-cell"><div class="cell-label">Guaranteed total</div><div class="cell-value">KES ${exposure.guaranteed_total.toLocaleString()}</div></div>
-          <div class="details-cell"><div class="cell-label">Capacity (savings)</div><div class="cell-value">KES ${exposure.capacity.toLocaleString()}</div></div>
-        </div>
-        <h3 class="section-label">Capital readiness</h3>
-        <div class="evidence-row">
-          <div class="cell-label mono">Resilience ${cr.capital_readiness.resilience_score} · Coverage ${cr.capital_readiness.coverage_ratio}</div>
-          <button class="btn-outline">View audit trail</button>
-        </div>`;
-    }
-    renderIcons(panel);
-  }
+  // Each flag card's "Open" button jumps to the full-page tab for that wedge — there is
+  // no in-page detail panel on the Queue tab, so "open" means "see the full view."
+  const DETAIL_KIND_TO_TAB = { fraud_ring: "clusters", cascade_risk: "cascades", contradiction: "contradictions" };
 
   function renderQueue(data) {
     renderConnectivityGraph("queue-graph-canvas", "queue-graph-legend", data.fraud_ring);
@@ -1668,10 +1524,8 @@
 
     list.querySelectorAll(".flag-card").forEach((card) => {
       const kind = card.getAttribute("data-detail-kind");
-      card.querySelector(".btn-open").addEventListener("click", () => renderDetail(kind, data));
+      card.querySelector(".btn-open").addEventListener("click", () => setActiveTab(DETAIL_KIND_TO_TAB[kind] || "queue"));
     });
-
-    renderDetail(items[0].detailKind, data);
   }
 
   // ── Connectivity graph — force-directed layout, pure canvas, no external library ────────
