@@ -156,6 +156,39 @@ async def _substrate_public_status():
         return {"online": False, "mode": "unknown"}
 # ── End FastAPI substrate endpoints ───────────────────────────────────────────
 
+# ── Zacca-DCS console — the primary UI, mounted at / ───────────────────────────
+# Product decision: Aetherius (this engine) and the Zacca-DCS console are one
+# product, not two. This console is the front door; the full Gradio tab interface
+# (chess, memory explorer, control panel, etc.) is preserved and still fully
+# functional, just relocated to /gradio instead of / — see the __main__ block.
+from fastapi.responses import FileResponse
+
+_CONSOLE_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web", "index.html")
+
+
+@api_app.get("/")
+async def _serve_console():
+    return FileResponse(_CONSOLE_PATH, media_type="text/html")
+
+
+@api_app.post("/v1/chat")
+async def _console_chat(request: Request):
+    """Real chat endpoint for the console's Chat panel — calls the same
+    runtime.chat_and_update() the Gradio Chat tab uses, so a console message and a
+    Gradio-tab message get identical Aetherius engine behaviour, not two code paths.
+    """
+    try:
+        data = await request.json()
+        message = data.get("message", "")
+        # History arrives as [[user, assistant], ...] from the console's JS —
+        # chat_and_update expects the same (user, assistant) tuple shape Gradio uses.
+        history_pairs = [tuple(pair) for pair in data.get("history", [])]
+        response_text = runtime.chat_and_update(message, history_pairs)
+        return {"response": response_text}
+    except Exception as e:
+        return JSONResponse({"response": f"Error: {e}"}, status_code=500)
+# ── End Zacca-DCS console routes ───────────────────────────────────────────────
+
 # Ensure the mind's internal structure is ready
 try:
     os.makedirs("/data/Memories", exist_ok=True)
@@ -777,23 +810,17 @@ if __name__ == "__main__":
 
     threading.Thread(target=initialize_mind, daemon=True).start()
 
-    # 2. Launch Gradio natively to establish full compliance with ZeroGPU environment hooks.
-    #    We use prevent_thread_lock=True so we can modify the application state post-boot.
-    demo.launch(
-        server_name="0.0.0.0",
-        server_port=7860,
-        prevent_thread_lock=True,
-        ssr_mode=False
-    )
+    # 2. Mount the full Gradio tab interface (chess, memory explorer, control panel,
+    #    telemetry, CDDA, etc.) onto api_app at /gradio — fully preserved, nothing
+    #    deleted, just no longer the default landing page. api_app's own routes
+    #    (/, /v1/chat, /substrate/*, all defined above) own everything Gradio doesn't.
+    #    This replaces the old demo.launch()-owns-"/" pattern: Aetherius and the
+    #    Zacca-DCS console are one product now, and the console is the front door.
+    gr.mount_gradio_app(api_app, demo, path="/gradio")
+    print(">>> UI: Gradio tab interface mounted at /gradio (unchanged, relocated).", flush=True)
+    print(">>> UI: Zacca-DCS console mounted at / (web/index.html).", flush=True)
 
-    # 3. Hot-patch your custom substrate router directly into the live ZeroGPU-managed FastAPI server instance.
-    demo.app.include_router(api_app.router)
-    print(">>> SUBSTRATE BRIDGE: Fast-API endpoints successfully bound to ZeroGPU container.", flush=True)
-
-    # 4. Block the main thread manually to maintain the server lifecycle.
-    import time
-    try:
-        while True:
-            time.sleep(1)
-    except KeyboardInterrupt:
-        print(">>> ARCHITECTURE: Clean shutdown initiated.", flush=True)
+    # 3. One process, one server. uvicorn.run() blocks the main thread itself, so the
+    #    old manual `while True: sleep(1)` keep-alive loop is no longer needed.
+    import uvicorn
+    uvicorn.run(api_app, host="0.0.0.0", port=7860)

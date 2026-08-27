@@ -683,6 +683,11 @@
   .chat-input-bar input::placeholder {
     color: var(--text-faint);
   }
+  .chat-input-bar input:disabled,
+  .send-btn:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
   .send-btn {
     width: 30px;
     height: 30px;
@@ -1141,22 +1146,44 @@
     scroll.scrollTop = scroll.scrollHeight;
   }
 
-  function sendChatMessage() {
+  // [[userMessage, agentResponse], ...] — sent with every turn so the Aetherius
+  // engine has conversational context, matching how its own Gradio chat tab calls
+  // runtime.chat_and_update(). Starts empty on purpose: the illustrative example
+  // bubbles already in the transcript are mock console data, not a real prior turn.
+  let chatHistory = [];
+
+  function setChatSendingState(isSending) {
+    document.getElementById("chat-send").disabled = isSending;
+    document.getElementById("chat-input").disabled = isSending;
+  }
+
+  async function sendChatMessage() {
     const input = document.getElementById("chat-input");
     const text = input.value.trim();
     if (!text) return;
     appendChatMessage("Underwriter", text);
     input.value = "";
-    // TODO: wire to a hosted-mode chat/agent endpoint once one exists — today
-    // deployment/api/app.py exposes per-wedge endpoints only, not a generic
-    // Agent.run() surface. This placeholder keeps the panel demonstrable
-    // without inventing a fake backend contract.
-    window.setTimeout(() => {
+    setChatSendingState(true);
+
+    try {
+      const response = await fetch("/v1/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ message: text, history: chatHistory }),
+      });
+      if (!response.ok) throw new Error("HTTP " + response.status);
+      const data = await response.json();
+      const reply = data.response || "(empty response)";
+      appendChatMessage("Agent", reply);
+      chatHistory.push([text, reply]);
+    } catch (err) {
       appendChatMessage(
         "Agent",
-        "Chat isn't wired to a live agent yet — this console currently renders the interaction shape only. Connect this input to a hosted /v1/agent/chat endpoint to make it real."
+        "Couldn't reach the agent (" + err.message + "). Check the container is running and GEMINI_API_KEY is set."
       );
-    }, 500);
+    } finally {
+      setChatSendingState(false);
+    }
   }
 
   document.addEventListener("DOMContentLoaded", () => {

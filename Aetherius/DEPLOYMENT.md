@@ -3,27 +3,31 @@
 Read this before deploying — three things below are decisions I made or found while
 preparing this, not defaults you should assume are someone else's problem.
 
-## Architecture reality: one container, not separate UI/API containers
+## Architecture: one container, one product
 
-`app.py` runs a single Gradio server and mounts a FastAPI router (`/substrate/*`) onto
-that **same** process on **one** port (7860) — see `app.py`'s
-`demo.app.include_router(api_app.router)`. There is no code path that produces an
-independently deployable "API-only" build; splitting one out would mean rewriting how
-`services.substrate_bridge` and the Gradio app share state, which I have not done (this
-is a ~30-module app I read enough of to deploy safely, not enough to safely refactor).
+Aetherius and the Zacca-DCS console are one product, not two — the console is the
+front door, Aetherius's engine is what powers it. Still **one container, one process,
+one port (7860)**: `api_app` (FastAPI) owns the routes below, and the full Gradio tab
+interface is mounted onto that same app at `/gradio` (`gr.mount_gradio_app`), not run as
+a separate server. There is no independently deployable "API-only" build — deploy
+**one** Coolify application and attach **both** domains to it, same as before.
 
-**What this means practically:** deploy **one** Coolify application from this
-Dockerfile, and attach **both** domains to it:
+| Route | Serves |
+|---|---|
+| `GET /` | the console (`web/index.html`) — the primary UI |
+| `POST /v1/chat` | real chat — calls `runtime.chat_and_update()`, the same function the Gradio Chat tab uses |
+| `/gradio` | the full original Gradio tab interface (chat, telemetry, chess, creative suite, memory explorer, control panel, CDDA, etc.) — unchanged, just no longer the default landing page |
+| `/substrate/*` | the Substrate bridge endpoints (heartbeat/memory/register/think/status), gated by `SUBSTRATE_SECRET` |
 
-| Domain | Points to | What's actually there |
-|---|---|---|
-| `aetherius.zacca.ai` | this container, port 7860 | the Gradio UI (chat, memory explorer, control panel, etc.) |
-| `api-aetherius.zacca.ai` | the same container, port 7860 | the same server — `/substrate/*` endpoints live here; everything else on this domain resolves to the same Gradio UI, since there's only one app behind it |
+| Domain | Points to |
+|---|---|
+| `aetherius.zacca.ai` | this container, port 7860 → the console at `/` |
+| `api-aetherius.zacca.ai` | the same container, same port — today this resolves to the same console at `/`, since it's one app. If you want this domain to serve *only* `/v1/chat` and `/substrate/*` and nothing else, that needs a path-based rule in Coolify's proxy — tell me if you want that; I didn't add it unasked. |
 
-If you specifically want `api-aetherius.zacca.ai` to serve *only* `/substrate/*` and
-nothing else, that needs a path-based rule in Coolify's proxy (or a second reverse-proxy
-layer in front) restricting that domain to `/substrate/*` — tell me if you want that and
-I'll wire it up; I didn't add it unasked since it changes what "the API domain" means.
+**What's not wired yet:** the console's Queue/Clusters/Cascades/Contradictions/Portfolio
+panels still show the reference-design's example data, not live output from the Zacca-DCS
+wedges (`src/zacca_dcs/wedges/`) — only the chat panel is backed by a real engine call
+today.
 
 ## Coolify setup steps
 
