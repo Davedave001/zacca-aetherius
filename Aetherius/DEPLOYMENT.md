@@ -1,0 +1,95 @@
+# Deploying to Coolify (Hostinger VPS)
+
+Read this before deploying — three things below are decisions I made or found while
+preparing this, not defaults you should assume are someone else's problem.
+
+## Architecture reality: one container, not separate UI/API containers
+
+`app.py` runs a single Gradio server and mounts a FastAPI router (`/substrate/*`) onto
+that **same** process on **one** port (7860) — see `app.py`'s
+`demo.app.include_router(api_app.router)`. There is no code path that produces an
+independently deployable "API-only" build; splitting one out would mean rewriting how
+`services.substrate_bridge` and the Gradio app share state, which I have not done (this
+is a ~30-module app I read enough of to deploy safely, not enough to safely refactor).
+
+**What this means practically:** deploy **one** Coolify application from this
+Dockerfile, and attach **both** domains to it:
+
+| Domain | Points to | What's actually there |
+|---|---|---|
+| `aetherius.zacca.ai` | this container, port 7860 | the Gradio UI (chat, memory explorer, control panel, etc.) |
+| `api-aetherius.zacca.ai` | the same container, port 7860 | the same server — `/substrate/*` endpoints live here; everything else on this domain resolves to the same Gradio UI, since there's only one app behind it |
+
+If you specifically want `api-aetherius.zacca.ai` to serve *only* `/substrate/*` and
+nothing else, that needs a path-based rule in Coolify's proxy (or a second reverse-proxy
+layer in front) restricting that domain to `/substrate/*` — tell me if you want that and
+I'll wire it up; I didn't add it unasked since it changes what "the API domain" means.
+
+## Coolify setup steps
+
+1. **New Resource → Application → Dockerfile** (or "Docker Compose" if you'd rather use
+   `docker-compose.yml` directly — both work; the Dockerfile path is what Coolify's own
+   domain/SSL management integrates with most directly).
+2. **Repository:** `https://github.com/Davedave001/zacca-aetherius`, branch `main`.
+3. **Base directory / build context:** `Aetherius/` — this is a monorepo; point Coolify
+   at this subdirectory specifically, not the repo root.
+4. **Dockerfile path:** `Aetherius/Dockerfile`.
+5. **Port:** `7860` (matches `EXPOSE 7860` / Gradio's `server_port` in `app.py`).
+6. **Domains:** add both `aetherius.zacca.ai` and `api-aetherius.zacca.ai`, both pointed
+   at port 7860 (see the table above). Coolify issues Let's Encrypt certs for each
+   automatically once DNS for both points at the VPS.
+7. **Persistent storage:** mount a volume at `/data`. The app hard-checks for this at
+   boot (`app.py` line 6-8) and exits immediately if it's missing — this isn't optional.
+   **Leave the volume empty on first deploy** — that was an explicit decision on this
+   deployment (see "What's deliberately excluded" below), not a default.
+8. **Environment variables:** copy every entry from `.env.example` into Coolify's env
+   panel for this application, filling in real values. `GEMINI_API_KEY` is the one that
+   matters most — without it the app boots but logs "CRITICAL WARNING... The AI will
+   crash" and chat won't work.
+9. Deploy. First boot will take a while — even the CPU-only `torch`/`transformers`
+   install is a real download; watch the build logs.
+
+## What's deliberately excluded from this deployment
+
+- **`My_AI_Library/`** (~20 copyrighted algebra textbooks — Axler's *Linear Algebra Done
+  Right* among them, confirmed present via `find`/`du` while preparing this) — excluded
+  from the Docker image via `.dockerignore` and never added to the `/data` volume.
+  `LICENSE-THIRD-PARTY.md` at the repo root documents this exact content as something
+  that must never travel into the product; that rule applies here with more force than
+  where it was originally written (a sibling `Aetherius-reference/` folder), since this
+  is the full app, not a curated slice.
+- **A seeded memory/genesis library.** The `/data` volume starts empty on this
+  deployment — no `seed_memories.zip`, no copied-in export. `LICENSE-THIRD-PARTY.md`
+  documents the real Aetherius memory library as containing confirmed raw PII and the
+  textbook content above; starting empty avoids the Memory Explorer tab (which browses
+  and serves downloads from `/data/Memories` with **no authentication**) exposing any of
+  that. If you later want real memory content loaded, tell me what and I'll check it
+  against that same document first.
+- **Authentication.** Confirmed and accepted as intentional for this deployment: chat,
+  the memory file browser/downloader, and system controls (boot/stop/reset/"Run
+  Assimilation Protocol") are reachable by anyone with the URL. If that changes, the
+  right layer is Coolify's own basic-auth middleware or a reverse-proxy rule in front of
+  both domains — ask and I'll wire it up.
+- **GPU / local model inference.** `SPACES_ZERO_GPU` is intentionally left unset.
+  `services/local_inference.py` gates the local 32B model behind that variable; unset,
+  `run_inference()` always returns `None` and the app runs on the Gemini API path
+  instead (already fully wired in `services/config.py`). Setting `SPACES_ZERO_GPU` on a
+  VPS with no actual GPU would not add capability — the local-model code still expects
+  real CUDA hardware most Hostinger VPS plans don't have.
+
+## The standing licensing note, stated once more plainly
+
+This app (`Aetherius/`) is the actual Aetherius reference engine — dual-licensed CC
+BY-NC-SA (non-commercial) + AGPL-3.0 (network-use copyleft), per
+`LICENSE-THIRD-PARTY.md` §1, which also documents the IP contribution into the parent
+corporation as **not yet executed** as of that document. Deploying it live under a
+company domain puts real AGPL/non-commercial exposure into effect the moment it's
+reachable over the network — this repo's own `.gitignore` already encodes "never commit
+until the IP contribution is executed" for a smaller, curated sibling folder
+(`Aetherius-reference/`); the same reasoning covers this folder, which is larger and
+carries more surface area (including the textbook library above). I'm building and
+pushing this because it was explicitly requested after I raised this twice — flagging it
+here a third time, plainly, because it's now about to become a live, public deployment
+rather than code sitting in a private repo, which is a materially different point of
+exposure. If the IP contribution has since been executed, this is moot and you can
+ignore this section.

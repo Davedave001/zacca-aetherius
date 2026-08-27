@@ -1,0 +1,46 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "zacca-dcs"
+version = "0.0.0"
+description = "Agentic underwriting signal engine for Kenyan digital lenders and SACCOs — flags, graphs, risk maps; never a credit decision."
+requires-python = ">=3.11"
+license = { text = "Proprietary" }
+authors = [{ name = "Zacca.ai" }]
+
+# Kept intentionally minimal — add a dependency only when the phase that needs it is
+# actually being built. Clean-room rule: no Aetherius packages, ever (see CLEANROOM.md).
+dependencies = [
+  "pydantic>=2.6",          # typed schemas / settings
+  "pydantic-settings>=2.4", # env-driven config (config.py, Phase 0)
+  "networkx>=3.2",          # relationship & guarantor graphs (Phase 3)
+]
+
+[project.optional-dependencies]
+llm-local = ["llama-cpp-python>=0.2.90"]          # Phase 0 local-agent-mode provider
+llm-anthropic = ["anthropic>=0.34"]               # Phase 0 hosted provider
+retrieval = ["numpy>=1.26"]                       # Phase 1 embeddings
+api = ["fastapi>=0.110", "uvicorn>=0.29"]         # Phase 4 hosted mode
+cli = ["typer>=0.12"]                             # Phase 4 local-agent CLI
+audit = []                                        # Phase 2: add Hedera SDK when anchoring lands
+dev = ["pytest>=8.0", "pytest-cov>=4.1", "ruff>=0.4", "mypy>=1.9"]
+
+[project.scripts]
+zacca-dcs = "zacca_dcs.deployment.local_agent.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+src = ["src", "tests"]
+
+[tool.mypy]
+python_version = "3.11"
+strict = true

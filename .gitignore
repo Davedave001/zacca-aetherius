@@ -1,0 +1,55 @@
+# ── Regulated-data hygiene — this repo touches consented lender data. ──
+# Nothing borrower-related, nothing with PII, nothing with secrets ever gets committed.
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+secrets/
+credentials*.json
+
+# Any real or sample lender data — keep ONLY schemas (data/schemas/) in git.
+data/**
+!data/schemas/
+!data/schemas/**
+
+# Quarantined Aetherius reference code (CC BY-NC-SA + AGPL, not yet owned by the parent).
+# Read it locally to build the adapter; NEVER commit it into the product repo until the
+# IP contribution is executed (LICENSE-THIRD-PARTY.md §1).
+Aetherius-reference/
+
+# The full Aetherius reference app (Aetherius/) IS committed and deployed, at explicit
+# user direction (see Aetherius/DEPLOYMENT.md's licensing note) — but two things inside
+# it never travel into the repo regardless:
+#   - ~20 bundled copyrighted textbooks (LICENSE-THIRD-PARTY.md §2 flags this content
+#     by name; confirmed present here via `find`/`du` while preparing the deployment).
+#   - the preserved-but-detached original Hugging Face Space git history (renamed aside
+#     rather than deleted when this monorepo was initialized — see DEPLOYMENT.md).
+Aetherius/My_AI_Library/
+Aetherius/.git-hfspace-backup/
+
+# Jonathan's research runner — a Colab/TPU deployment notebook for the full engine, with
+# cloud sync. Keep it locally to run/verify the engine; it is NOT product code and must not
+# land in the due-diligence repo. Never route borrower/PII data through it.
+AETHERIUS_FULL_SYSTEM_COLAB.ipynb
+*.ipynb
+
+# ── Python ──
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+build/
+dist/
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# ── Editors / OS ──
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

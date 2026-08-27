@@ -1,0 +1,90 @@
+# Build Phases — Execution Tracker
+
+Technical build order (dependency order), from the implementation plan §5. These are
+**Build Phases**, distinct from the execution roadmap's *calendar* phases — don't
+conflate the numbering. Check items off as they land with a passing, independent test
+suite (per `CLEANROOM.md` §2).
+
+---
+
+## Build Phase 0 — Agentic tool-calling core  ·  `src/zacca_dcs/core/`
+*Status: complete. Reference prototype: Team1 Kenya Mini Hack two-tool agent.*
+
+- [x] Tool-calling loop: plan → execute → confidence-gate → audit-record, bounded by `max_steps`, never returns a score/verdict (`core/agent.py`)
+- [x] Confidence-gated escalation: proceed / tighten / human-review with explicit boundary + audit reason (`core/escalation.py`)
+- [x] Tool registry + base `Tool` contract — register/get/OpenAI-shape specs (`core/tools.py`)
+- [x] Model-agnostic LLM interface — local (llama.cpp) / anthropic / openai-compatible adapters, settings-driven factory (`core/llm.py`)
+- [x] Independent test suite (`tests/phase0_core/`) — registry, adapters (incl. dependency-free HTTP round-trip), and the full loop (proceed/tighten/escalate/max-steps/graph-chaining) via fake LLM + tool doubles
+
+## Build Phase 1 — RAG retrieval layer  ·  `src/zacca_dcs/retrieval/`
+*Highest-priority build item. Read-only connector shape: retrieves, writes back nothing
+but the decision. **Gated by the DPA/ODPC checkpoint — see regulatory-checkpoints.md.***
+*Engine-complete against lender-exported/synthetic data; wiring a real per-pilot data
+source (live export format, file drop, DB view) is still open and lender-specific.*
+
+- [x] Enforced read-only connector base — consent gate + PII-redacted audit on every read; subclasses supply only `_fetch` and can't bypass either (`retrieval/connectors/base.py`)
+- [x] `ConnectorTool` — adapts a connector onto `core.tools.Tool` so it plugs into the Phase 0 agent loop's registry without weakening consent/audit (`retrieval/connectors/base.py`)
+- [x] `retrieve_ledger_history` (`retrieval/connectors/ledger.py`) — normalizes exported ledger entries into inflow/outflow/net cash flow
+- [x] `query_credit_bureau` (`retrieval/connectors/bureau.py`) — passes through the lender-supplied CRB report; never computes a score itself
+- [x] `retrieve_mpesa_history` (`retrieval/connectors/mpesa.py`) — pseudonymises counterparties (one-way, deterministic)
+- [x] `find_similar_decisions` retriever (`retrieval/retriever.py`) — `PrecedentStore` + embedding search, consent-gated like every other connector
+- [x] Three-tier embedding pattern (`retrieval/embeddings.py`) — dependency-free hashing embedding + cosine similarity (swap for a learned model later behind the same signature)
+- [x] Independent test suite (`tests/phase1_retrieval/`) — consent enforcement, each connector's normalization, embeddings, precedent ranking, and the connector→agent-loop integration seam
+
+## Build Phase 2 — Decision-graph audit trail  ·  `src/zacca_dcs/audit/`
+*`record_decision()` chain. Dual-purpose: compliance audit trail + local-agent action log.*
+
+- [x] Decision-graph nodes + causal links, PII-redacted on record, deterministic content hash for anchoring (`audit/decision_graph.py`)
+- [x] W3C PROV-O export — nodes → `prov:Activity`, `caused_by` → `prov:wasInformedBy`, content-hash cross-referenced for the anchor (`audit/prov_export.py`)
+- [ ] Hedera HCS tamper-evident anchor (`audit/anchor.py`) — **intentionally still stubbed**: needs the Hedera relationship's real account/topic (execution roadmap Phase 0) before it can be built against a real target; non-blocking per the module's own sequencing note
+- [x] **PII redaction + the confirmed reference-impl failure mode** (`governance/pii.py`, `tests/phase2_audit/test_pii_redaction.py`) — field-name + content-scan, idempotent, catches PII hidden in free-text
+
+## Build Phase 3 — The three underwriting wedges  ·  `src/zacca_dcs/wedges/`
+*Built on Phases 0–2, using the exact pilot data schemas in `data/schemas/`.*
+
+- [x] **3a. Loan-stacking / fraud-ring** — weighted linkage graph, ranked severity-banded rings + single-value fan-out flags, engine-backed neighbourhood/path (`wedges/fraud_ring/`)
+- [x] **3b. SACCO/chama cascade-risk** — guarantor graph, over-exposure + single-points-of-failure, capacity-aware cascade simulation, capital-readiness artifact (`wedges/cascade_risk/`)
+- [x] **3c. Application-vs-behavior contradiction** — stated vs observed with reason codes + severity (`wedges/contradiction/`)
+- [x] Agent-callable tools over the Aetherius engine slice — `SignatureTool` / `AnalogyTool` (consent-gated, verified-output) / `ContradictionTool` (routes to the DCS's own 3c detector, not the engine, which provides none) (`aetherius/tools.py`)
+- [x] Calibrate 3a/3b/3c threshold constants against a synthetic labelled book (`tests/phase3_wedges/test_calibration.py`) — planted rings/fan-outs/fragile-guarantor-chains/contradictions all recalled at/above the escalation floor with zero false positives on the clean background, at current defaults, across multiple seeds. **Caveat, stated in that file's own docstring: this is synthetic-only calibration, not the real-data pilot back-test (plan §9) — that still needs a pilot lender's actual historical outcomes.**
+- [ ] Regulatory gates cleared: CRB positioning (3a/3b), SASRA (3b) — legal/compliance work, not a code task; still open
+- [ ] *Excluded, later-stage:* cross-lender loan-hopping (needs a consortium graph; build the within-book back-test first — schema in `data/schemas/loan_hopping.md`)
+
+### 3d. MSME real-world grounding + a trained calibration layer (this session's extension)
+*Sourced from: Zacca AI MSME Operations & Finance Study (100 MSMEs, Kajiado, Feb-Mar
+2026), the Zacca Credit Intelligence & Forecasting Engine brief, and internal credit-
+scoring methodology notes. See the session decision on where each piece belongs — the
+individual-borrower DCS/PD/credit-limit chain from the forecasting brief stays OUT of
+this repo; only its portfolio-level and calibration-layer ideas came in.*
+
+- [x] **Business-profile context** — `wedges/contradiction/schema.py`'s `BusinessProfile` + `retrieval/connectors/business_profile.py`, confidence tied to the study's own record-keeping-reliability finding (notebook vs POS/app)
+- [x] **Seasonality-aware contradiction detection** — `detector.detect(..., business_context=...)` widens the income-vs-inflow tolerance during a business's known low season instead of misreading a normal seasonal dip as overstatement; fully backward-compatible (omit the parameter, behaviour is unchanged)
+- [x] **Portfolio-level, macro-adjusted Monte Carlo risk forecasting** (`src/zacca_dcs/portfolio_risk/`) — generalizes `cascade_sim.capital_readiness()` from one SACCO to any lending book: `macro.py` (World Bank/IMF/CBK/KNBS-sourced `MacroIndicatorsConnector` + transparent, banded `macro_adjusted_pd()`) and `simulation.py` (single-factor Monte Carlo loss simulation — expected loss/VaR95/VaR99). Exposed at `/v1/portfolio-risk/simulate`. **Every input is a portfolio aggregate or public macro data — no individual borrower PD, score, or credit limit anywhere in this module; that boundary is enforced structurally and tested (`test_portfolio_risk.py`).**
+- [x] **Trained confidence layer** (`src/zacca_dcs/confidence/`) — a hand-rolled logistic regression (`logistic_model.py`) per wedge, trained on a synthetic labelled book (`training.py`) over each wedge's own transparent feature dimensions (never `severity`/`severity_score` directly), producing a `confidence_for(...)` float that's a drop-in `core.escalation.evaluate()` input. Explicitly a calibration layer sitting ALONGSIDE the deterministic wedges, not a replacement — and explicitly synthetic-only for now (see `training.py`'s docstring): swap the training-set generator for real pilot outcomes later without touching the model class or the wedges.
+
+## Build Phase 4 — Local-agent deployment mode  ·  `src/zacca_dcs/deployment/`
+*Real per-lender integration, not a config toggle. The local-agent items below are
+sequenced AFTER one hosted-mode pilot (plan §9) — the hosted API is not: a hosted pilot
+needs it to exist in the first place, per app.py's own docstring.*
+
+- [x] Hosted-mode API (`deployment/api/app.py`) — thin FastAPI surface over the fraud-ring/cascade-risk/contradiction wedges (`/v1/wedges/...`), each response carrying an audit-trail id, never a score; fastapi imported lazily so the module stays importable without the `api` extra
+- [ ] Scoped CRM/ERP/email connector layer (`deployment/local_agent/connectors.py`) — **gated**: sequence after a validated hosted-mode pilot
+- [ ] Operator CLI (`deployment/local_agent/cli.py`) — **gated**: sequence after a validated hosted-mode pilot
+- [~] Dashboard — the only new UI surface. **Gate lifted at explicit user direction** for a UI-fidelity first pass (`/dashboard/index.html`, self-contained static console, no build step) — the Queue screen is built to exact replica of an agreed reference design; front-end only, no hosted-API wiring, no generic chat/agent endpoint yet. Clusters/Cascades/Contradictions/Portfolio/Admin are still placeholders. See `/dashboard/README.md` for the honest real-vs-mocked breakdown and next steps. The underlying reason for Phase 4's default gate (validate underwriting logic before layering deployment-mode complexity) still applies to the *backend* wiring and the CRM/ERP connector layer below — this is UI shell only.
+
+## Build Phase 5 — Track 2 settlement tie-in  ·  `src/zacca_dcs/settlement/`
+*Lowest priority, explicitly non-blocking. Gated by VASP-Act classification.*
+
+- [ ] Stablecoin disbursement hook (`settlement/stablecoin.py`)
+
+---
+
+## Success criteria (implementation plan §9)
+
+- [ ] Phase 0–1 produce a demo real enough to run against a prospect's actual data
+- [ ] ≥1 Phase 3 wedge running shadow-mode against a real pilot lender
+- [ ] Pilot success bars met **in a back-test** before any forward claim:
+      +8 Gini points & ≥60% of defaulters flagged ≥30 days early (SME/SACCO);
+      ≥70% of confirmed re-applicant defaulters caught at ≤2% false-flag (loan-hopping, if pursued)
+- [ ] Phase 2 drift-auditor & PII-check pass tests for the known reference-impl failure modes
+- [ ] Phase 4 not started until ≥1 hosted-mode pilot validated end-to-end

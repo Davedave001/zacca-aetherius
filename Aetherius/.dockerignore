@@ -1,0 +1,23 @@
+# Never bake these into the image — see DEPLOYMENT.md for why.
+
+# ~20 copyrighted algebra textbooks (Axler, Hefferon, etc.) bundled in this checkout.
+# LICENSE-THIRD-PARTY.md (repo root) documents these as content that must never travel
+# into the product. Confirmed present via `du`/`find` during this deployment's setup —
+# excluded here rather than left for a reviewer to catch later.
+My_AI_Library/
+
+# Runtime persistent state — must come from the mounted /data volume, never the image.
+data/
+*.jsonl
+*.log
+
+# Local git metadata (this checkout's own .git, and the preserved-but-renamed backup
+# of the original Hugging Face Space clone — see git-hfspace-backup note in DEPLOYMENT.md).
+.git/
+.git-hfspace-backup/
+
+__pycache__/
+*.pyc
+.env
+.env.*
+!.env.example

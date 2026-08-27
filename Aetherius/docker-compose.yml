@@ -1,0 +1,33 @@
+# Local reference / testing compose file. For the actual Coolify deployment, see
+# DEPLOYMENT.md — Coolify manages the reverse proxy, TLS, and both domains itself; this
+# file exists so the port/volume/env wiring is testable on a plain Docker host too.
+
+services:
+  aetherius:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "7860:7860"
+    environment:
+      - GEMINI_API_KEY=${GEMINI_API_KEY}
+      - WOLFRAM_APP_ID=${WOLFRAM_APP_ID:-}
+      - HF_TOKEN=${HF_TOKEN:-}
+      - HF_USERNAME=${HF_USERNAME:-}
+      - HF_PAINTING_TOKEN=${HF_PAINTING_TOKEN:-}
+      - GOOGLE_APPLICATION_CREDENTIALS_JSON=${GOOGLE_APPLICATION_CREDENTIALS_JSON:-}
+      - SUBSTRATE_SECRET=${SUBSTRATE_SECRET:-}
+    volumes:
+      # Named volume, not a bind mount to a folder that might already contain a real
+      # memory export — starts genuinely empty (this deployment's own explicit choice).
+      - aetherius_data:/data
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:7860/"]
+      interval: 30s
+      timeout: 5s
+      start_period: 60s
+      retries: 3
+    restart: unless-stopped
+
+volumes:
+  aetherius_data:
