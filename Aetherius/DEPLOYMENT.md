@@ -16,6 +16,7 @@ a separate server. There is no independently deployable "API-only" build — dep
 |---|---|
 | `GET /` | the console (`web/index.html`) — the primary UI |
 | `POST /v1/chat` | real chat — calls `runtime.chat_and_update()`, the same function the Gradio Chat tab uses |
+| `GET /v1/console/data` | Queue/Clusters/Cascades/Contradictions/Portfolio data — computed by actually running the `zacca_dcs` wedges in-process (see below), not hardcoded |
 | `/gradio` | the full original Gradio tab interface (chat, telemetry, chess, creative suite, memory explorer, control panel, CDDA, etc.) — unchanged, just no longer the default landing page |
 | `/substrate/*` | the Substrate bridge endpoints (heartbeat/memory/register/think/status), gated by `SUBSTRATE_SECRET` |
 
@@ -24,10 +25,28 @@ a separate server. There is no independently deployable "API-only" build — dep
 | `aetherius.zacca.ai` | this container, port 7860 → the console at `/` |
 | `api-aetherius.zacca.ai` | the same container, same port — today this resolves to the same console at `/`, since it's one app. If you want this domain to serve *only* `/v1/chat` and `/substrate/*` and nothing else, that needs a path-based rule in Coolify's proxy — tell me if you want that; I didn't add it unasked. |
 
-**What's not wired yet:** the console's Queue/Clusters/Cascades/Contradictions/Portfolio
-panels still show the reference-design's example data, not live output from the Zacca-DCS
-wedges (`src/zacca_dcs/wedges/`) — only the chat panel is backed by a real engine call
-today.
+## The wedges run live, in this process — with one honest caveat
+
+`zacca_dcs/` (a copy of `src/zacca_dcs/`, not a fork — see `sync_zacca_dcs.sh`) is
+imported directly by `console_data.py`, which actually calls
+`FraudRingGraph.detect_rings()`, `simulate_default()`, `detect()` (contradiction), and
+`simulate_portfolio_losses()` on every request to `/v1/console/data`. Verified end to end
+before pushing — ran the exact copy through Python and confirmed the computed severity
+bands, cascade numbers, and portfolio VaR figures, not just that it imports cleanly.
+
+**The caveat:** the *input* to those computations is a fixed example case book
+(`console_data.py`'s `_example_*` functions), not a live lender data feed — there is no
+real connector wired up yet (Build Phase 1's own "real per-pilot data source" gap, see
+`PHASES.md`). What's real is the computation; the input is still a demo scenario. The
+console's JS fetches this on page load and overwrites the static example markup with it;
+if the fetch fails for any reason (e.g. viewing `web/index.html` outside this container,
+with no backend behind it), the original static markup stays visible as a fallback.
+
+**Keeping the copy in sync:** `zacca_dcs/` here is a plain file copy of
+`../src/zacca_dcs`, made necessary because Coolify's Docker build context is
+`Aetherius/` only and Docker cannot `COPY` from outside its build context. Run
+`./sync_zacca_dcs.sh` after any change to `src/zacca_dcs/` and commit the result — it
+will silently drift otherwise.
 
 ## Coolify setup steps
 

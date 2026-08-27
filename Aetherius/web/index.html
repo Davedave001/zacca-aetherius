@@ -1186,8 +1186,200 @@
     }
   }
 
+  // ── Live wedge data ──────────────────────────────────────────────────────────
+  // Fetches /v1/console/data (computed by actually running the zacca_dcs wedges
+  // in-process — see Aetherius/console_data.py) and overwrites the static example
+  // markup with it. If the fetch fails (no backend, e.g. a static artifact preview),
+  // the static markup already in this HTML stays visible as a graceful fallback —
+  // nothing here throws or blanks the page.
+
+  function severityTone(sev) {
+    if (sev === "high") return { tone: "danger", label: "HUMAN REVIEW" };
+    if (sev === "elevated") return { tone: "warning", label: "TIGHTEN" };
+    return { tone: "success", label: "PROCEED" };
+  }
+
+  function flagCardHtml(item) {
+    const badges = item.badges.map((b) => `<span class="badge badge-primary">${b}</span>`).join("");
+    return `
+      <article class="flag-card tone-${item.tone}" data-detail-kind="${item.detailKind}">
+        <div class="flag-status"><span class="dot"></span>${item.label}</div>
+        <p class="flag-desc">${item.desc}</p>
+        <p class="flag-id">${item.id}</p>
+        <div class="badges">${badges}</div>
+        <div class="flag-foot">
+          <a href="#" class="audit-link">→ Audit trail ${item.auditId}</a>
+          <button class="btn-open">Open</button>
+        </div>
+      </article>`;
+  }
+
+  function buildQueueItems(data) {
+    const items = [];
+
+    const ring = data.fraud_ring.rings[0];
+    if (ring) {
+      items.push({
+        ...severityTone(ring.severity),
+        desc: `Ring · ${ring.distinct_applicants} distinct applicants · shared ${ring.shared_signals.join("/")}`,
+        id: `app ${ring.member_application_ids[0]}`,
+        badges: [`${ring.severity} severity`, `score ${ring.severity_score}`],
+        auditId: "n0042",
+        detailKind: "fraud_ring",
+      });
+    }
+
+    const exposure = data.cascade_risk.over_exposed[0];
+    if (exposure) {
+      const gradeSeverity = { D: "high", C: "elevated", B: "watch", A: "watch" }[
+        data.cascade_risk.capital_readiness.resilience_score
+      ] || "watch";
+      items.push({
+        ...severityTone(gradeSeverity),
+        desc: `Cascade · ${exposure.member_id} over-exposed (${exposure.exposure_ratio.toFixed(1)}×)`,
+        id: `SACCO member ${exposure.member_id}`,
+        badges: [gradeSeverity],
+        auditId: "n0104",
+        detailKind: "cascade_risk",
+      });
+    }
+
+    const flag = data.contradiction.flags[0];
+    if (flag) {
+      items.push({
+        ...severityTone(flag.severity),
+        desc: `Contradiction · ${flag.field} (${flag.reason_code})`,
+        id: `app ${data.contradiction.application_id}`,
+        badges: [flag.severity],
+        auditId: "n0089",
+        detailKind: "contradiction",
+      });
+    }
+
+    return items;
+  }
+
+  function renderDetail(kind, data) {
+    const panel = document.querySelector(".detail-panel");
+    if (kind === "contradiction") {
+      const c = data.contradiction;
+      const flag = c.flags[0];
+      panel.innerHTML = `
+        <h2 class="detail-title">Application ${c.application_id}</h2>
+        <div class="flag-headline">
+          <span class="icon" data-icon="contradictions"></span>
+          <span>${flag.reason_code} <span class="dim">(${flag.severity})</span></span>
+        </div>
+        <p class="body-text">${flag.detail}</p>
+        <h3 class="section-label">Business context</h3>
+        <ul class="context-list">
+          <li><span class="icon sm" data-icon="tag"></span>Business type: ${c.business_context.business_type}</li>
+          <li><span class="icon sm" data-icon="pin"></span>Location: ${c.business_context.location}</li>
+          <li><span class="icon sm" data-icon="folder"></span>Records: ${c.business_context.record_keeping_method} records</li>
+        </ul>
+        <h3 class="section-label">Details</h3>
+        <div class="details-table">
+          <div class="details-cell"><div class="cell-label">Stated income (mo)</div><div class="cell-value">KES ${c.stated_income_monthly.toLocaleString()}</div></div>
+          <div class="details-cell"><div class="cell-label">Observed M-Pesa inflow (mo)</div><div class="cell-value">KES ${c.observed_inflow_monthly.toLocaleString()}</div></div>
+        </div>
+        <h3 class="section-label">Related evidence</h3>
+        <div class="evidence-row">
+          <div class="cell-label mono">Computed live — zacca_dcs.wedges.contradiction</div>
+          <button class="btn-outline">View audit trail</button>
+        </div>`;
+    } else if (kind === "fraud_ring") {
+      const ring = data.fraud_ring.rings[0];
+      panel.innerHTML = `
+        <h2 class="detail-title">Cluster ${ring.cluster_id}</h2>
+        <div class="flag-headline">
+          <span class="icon" data-icon="clusters"></span>
+          <span>${ring.distinct_applicants} distinct applicants <span class="dim">(${ring.severity})</span></span>
+        </div>
+        <p class="body-text">Shared signals: ${ring.shared_signals.join(", ")}. Density ${ring.density}, algebraic connectivity ${ring.algebraic_connectivity}.</p>
+        <h3 class="section-label">Members</h3>
+        <ul class="context-list">
+          ${ring.member_application_ids.map((id) => `<li><span class="icon sm" data-icon="tag"></span>${id}</li>`).join("")}
+        </ul>
+        <h3 class="section-label">Details</h3>
+        <div class="details-table">
+          <div class="details-cell"><div class="cell-label">Severity score</div><div class="cell-value">${ring.severity_score}</div></div>
+          <div class="details-cell"><div class="cell-label">Fan-out values</div><div class="cell-value">${ring.fanout_values.length}</div></div>
+        </div>
+        <h3 class="section-label">Related evidence</h3>
+        <div class="evidence-row">
+          <div class="cell-label mono">Computed live — zacca_dcs.wedges.fraud_ring</div>
+          <button class="btn-outline">View audit trail</button>
+        </div>`;
+    } else if (kind === "cascade_risk") {
+      const cr = data.cascade_risk;
+      const exposure = cr.over_exposed[0];
+      panel.innerHTML = `
+        <h2 class="detail-title">SACCO member ${exposure.member_id}</h2>
+        <div class="flag-headline">
+          <span class="icon" data-icon="cascades"></span>
+          <span>Over-exposed guarantor <span class="dim">(${exposure.exposure_ratio.toFixed(1)}×)</span></span>
+        </div>
+        <p class="body-text">Simulated default of ${cr.cascade.origin_member_id} calls ${cr.cascade.members_called} member(s), KES ${cr.cascade.kes_exposed.toLocaleString()} exposed across ${cr.cascade.waves} wave(s). Defaulted: ${cr.cascade.defaulted_members.join(", ") || "none"}.</p>
+        <h3 class="section-label">Details</h3>
+        <div class="details-table">
+          <div class="details-cell"><div class="cell-label">Guaranteed total</div><div class="cell-value">KES ${exposure.guaranteed_total.toLocaleString()}</div></div>
+          <div class="details-cell"><div class="cell-label">Capacity (savings)</div><div class="cell-value">KES ${exposure.capacity.toLocaleString()}</div></div>
+        </div>
+        <h3 class="section-label">Capital readiness</h3>
+        <div class="evidence-row">
+          <div class="cell-label mono">Resilience ${cr.capital_readiness.resilience_score} · Coverage ${cr.capital_readiness.coverage_ratio}</div>
+          <button class="btn-outline">View audit trail</button>
+        </div>`;
+    }
+    renderIcons(panel);
+  }
+
+  function renderQueue(data) {
+    const items = buildQueueItems(data);
+    if (!items.length) return;
+
+    const list = document.querySelector(".flag-list");
+    list.innerHTML = items.map(flagCardHtml).join("");
+    renderIcons(list);
+
+    list.querySelectorAll(".flag-card").forEach((card) => {
+      const kind = card.getAttribute("data-detail-kind");
+      card.querySelector(".btn-open").addEventListener("click", () => renderDetail(kind, data));
+    });
+
+    renderDetail(items[0].detailKind, data);
+  }
+
+  function renderPortfolio(data) {
+    const pr = data.portfolio_risk;
+    const bar = document.querySelector(".portfolio-bar");
+
+    bar.querySelector(".portfolio-assumptions").innerHTML = `
+      <span class="mono"><strong>Assumptions:</strong> ${pr.assumptions.n_loans.toLocaleString()} loans · avg ${pr.assumptions.avg_loan_size.toLocaleString()} KES · mean PD ${(pr.assumptions.mean_pd * 100).toFixed(0)}%</span>
+      <span class="mono"><strong>Macro:</strong> inflation ${pr.macro.inflation_rate_pct}% · CBK rate ${pr.macro.cbk_policy_rate_pct}% → PD ${(pr.risk_profile.macro_adjusted_mean_pd * 100).toFixed(2)}%</span>`;
+
+    const tiles = bar.querySelectorAll(".metric-tile .metric-value");
+    const toMillions = (v) => `${(v / 1e6).toFixed(1)} <span class="unit">KES</span>`;
+    tiles[0].innerHTML = toMillions(pr.risk_profile.expected_loss);
+    tiles[1].innerHTML = toMillions(pr.risk_profile.value_at_risk_95);
+    tiles[2].innerHTML = toMillions(pr.risk_profile.value_at_risk_99);
+  }
+
+  async function loadConsoleData() {
+    try {
+      const response = await fetch("/v1/console/data");
+      if (!response.ok) throw new Error("HTTP " + response.status);
+      const data = await response.json();
+      renderQueue(data);
+      renderPortfolio(data);
+    } catch (err) {
+      console.warn("Live console data unavailable, showing static example:", err);
+    }
+  }
+
   document.addEventListener("DOMContentLoaded", () => {
     renderIcons();
+    loadConsoleData();
 
     document.addEventListener("click", (e) => {
       const trigger = e.target.closest("[data-tab]");
