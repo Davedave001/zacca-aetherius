@@ -31,6 +31,8 @@ from typing import Any
 
 from zacca_dcs.governance.consent import require_consent
 from zacca_dcs.governance.consent_store import ConsentStore
+from zacca_dcs.output_forecast.livestock import forecast_herd
+from zacca_dcs.output_forecast.schema import HerdProfile
 from zacca_dcs.portfolio_risk.learned_pd import estimate_segment_pd, train_segment_pd_model
 from zacca_dcs.portfolio_risk.macro import macro_adjusted_pd
 from zacca_dcs.portfolio_risk.schema import MacroIndicators, PortfolioAssumptions, SegmentProfile
@@ -53,10 +55,10 @@ from zacca_dcs.wedges.fraud_ring.schema import Application, LinkageSignal
 _CASE_BOOK_PATH = "/data/console_case_book.json"
 _CONSENT_DB_PATH = "/data/consent_store.sqlite3"
 
-# All four wedge sections double as the consent "data category" names checked against a
+# All five sections double as the consent "data category" names checked against a
 # subject's granted scope — see save_case_book(). Kept in one place so a new section
 # can't be added to the upload schema without also updating what consent covers it.
-_SECTION_NAMES = ("fraud_ring", "cascade_risk", "contradiction", "portfolio_risk")
+_SECTION_NAMES = ("fraud_ring", "cascade_risk", "contradiction", "portfolio_risk", "output_forecast")
 
 # Seeded lazily (first call to save_case_book, never at import time — see
 # ConsentStore's own docstring on why construction must not touch the filesystem) so
@@ -367,6 +369,32 @@ def _compute_portfolio_risk(
     }
 
 
+# ── Output/asset forecasting (Build Phase 3 extension) ──────────────────────────────────
+
+
+def _default_output_forecast_objects() -> tuple[HerdProfile | None, int]:
+    # None by default — the bundled example (B0117, a food vendor) has no livestock to
+    # forecast. See example_case_upload_livestock.json for a case that populates this.
+    return None, 24
+
+
+def _parse_output_forecast_objects(section: dict[str, Any]) -> tuple[HerdProfile | None, int]:
+    herd = HerdProfile(**section["herd"]) if section.get("herd") else None
+    horizon_months = section.get("horizon_months", 24)
+    return herd, horizon_months
+
+
+def _compute_output_forecast(herd: HerdProfile | None, horizon_months: int) -> dict[str, Any] | None:
+    if herd is None:
+        return None
+    points = forecast_herd(herd, horizon_months=horizon_months)
+    return {
+        "herd": herd.model_dump(),
+        "horizon_months": horizon_months,
+        "points": [asdict(p) for p in points],
+    }
+
+
 # ── Public API ───────────────────────────────────────────────────────────────────────────
 
 
@@ -400,11 +428,18 @@ def build_console_data() -> dict[str, Any]:
         assumptions, macro, segment = _default_portfolio_risk_objects()
     portfolio_risk = _compute_portfolio_risk(assumptions, macro, segment)
 
+    if "output_forecast" in case_book:
+        herd, horizon_months = _parse_output_forecast_objects(case_book["output_forecast"])
+    else:
+        herd, horizon_months = _default_output_forecast_objects()
+    output_forecast = _compute_output_forecast(herd, horizon_months)
+
     return {
         "fraud_ring": fraud_ring,
         "cascade_risk": cascade_risk,
         "contradiction": contradiction,
         "portfolio_risk": portfolio_risk,
+        "output_forecast": output_forecast,
         "is_example_data": case_book == {},
     }
 
@@ -475,6 +510,14 @@ def save_case_book(payload: dict[str, Any]) -> dict[str, Any]:
             raise ValueError(f"portfolio_risk section: {e}") from e
         stored["portfolio_risk"] = payload["portfolio_risk"]
         ingested.append("updated portfolio assumptions")
+
+    if "output_forecast" in payload:
+        try:
+            herd, _horizon = _parse_output_forecast_objects(payload["output_forecast"])
+        except Exception as e:
+            raise ValueError(f"output_forecast section: {e}") from e
+        stored["output_forecast"] = payload["output_forecast"]
+        ingested.append(f"output/asset forecast ({herd.livestock_type})" if herd else "cleared output forecast")
 
     # `ingested` is guaranteed non-empty here: `sections_present` (checked above) and the
     # `if "<section>" in payload` branches below it are built from the same condition set.

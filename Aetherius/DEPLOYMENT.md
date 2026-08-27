@@ -59,8 +59,9 @@ prior upload) rather than resetting:
 {
   "fraud_ring":     { "applications": [...], "signals": [...] },
   "cascade_risk":   { "members": [...], "loans": [...], "links": [...], "origin_member_id": "M1" },
-  "contradiction":  { "stated": {...}, "observed": {...}, "business_context": {...}, "livelihood": [{...}, ...] },
-  "portfolio_risk": { "assumptions": {...}, "macro": {...}, "segment": {...} }
+  "contradiction":    { "stated": {...}, "observed": {...}, "business_context": {...}, "livelihood": [{...}, ...] },
+  "portfolio_risk":   { "assumptions": {...}, "macro": {...}, "segment": {...} },
+  "output_forecast":  { "herd": {...}, "horizon_months": 24 }
 }
 ```
 
@@ -90,6 +91,37 @@ activities instead of one). Each entry is an `IncomeActivity`:
 contribution (gross minus `input_cost_monthly`) into one seasonal-tolerance factor, so a
 large stable stream (the salary above) dampens a small seasonal one instead of either
 being judged in isolation — see `zacca_dcs/wedges/contradiction/livelihood.py`.
+
+`output_forecast` is optional and independent of `contradiction` — it's for applicants
+with a livestock asset base worth projecting forward (a multi-year agricultural loan),
+absent for everyone else. `herd` is a `HerdProfile`:
+
+```json
+{
+  "output_forecast": {
+    "herd": {
+      "application_id": "F2201",
+      "mature_female_count": 6,
+      "immature_female_count": 2,
+      "expectant_count": 3,
+      "avg_monthly_milk_yield_per_mature": 250,
+      "milk_price_per_litre": 45,
+      "annual_calving_rate": 0.8,
+      "annual_mortality_rate": 0.04
+    },
+    "horizon_months": 24
+  }
+}
+```
+
+`expectant_count` — animals already confirmed pregnant — calve on their own
+already-elapsed gestation timeline; `annual_calving_rate`/`annual_mortality_rate` model
+everything else going forward. The output is a deterministic month-by-month projection
+(births minus deaths, compounded, not a trained model) of herd size and milk
+output/income — physical-asset context for an underwriter, never a credit signal. See
+`zacca_dcs/output_forecast/livestock.py` for the exact arithmetic and every modelling
+assumption it states explicitly. `Aetherius/example_case_upload_livestock.json` is a
+full worked example combining this with a `livelihood` profile.
 
 Persisted at `/data/console_case_book.json` — survives a container restart, resets only
 if you upload a new value for that section or the volume is wiped.

@@ -1723,6 +1723,8 @@
         </div>`
       : "";
 
+    const outputForecastHtml = renderOutputForecastSection(data.output_forecast);
+
     container.innerHTML = `
       <h3 class="section-label">Application ${c.application_id}</h3>
       <div class="details-table">
@@ -1731,9 +1733,38 @@
       </div>
       ${contextHtml}
       ${livelihoodHtml}
+      ${outputForecastHtml}
       <h3 class="section-label">Flags (${c.flags.length})</h3>
       ${flagsHtml}`;
     renderIcons(container);
+  }
+
+  function renderOutputForecastSection(of) {
+    if (!of) return "";
+    const first = of.points[0];
+    const last = of.points[of.points.length - 1];
+    const herdGrowthPct =
+      first.mature_female_count > 0
+        ? (((last.mature_female_count - first.mature_female_count) / first.mature_female_count) * 100).toFixed(0)
+        : "—";
+    const milestoneRows = of.points
+      .filter((p) => p.month_offset % 6 === 0 || p.month_offset === of.horizon_months)
+      .map(
+        (p) => `
+          <div class="details-cell"><div class="cell-label">Month ${p.month_offset}</div><div class="cell-value">${p.mature_female_count} mature · ${p.immature_female_count} immature</div></div>`
+      )
+      .join("");
+
+    return `
+      <h3 class="section-label">Output/Asset Forecast <span class="badge mono">${of.herd.livestock_type.replace(/_/g, " ")}</span></h3>
+      <p class="body-text">Deterministic ${of.horizon_months}-month projection from today's herd — ${of.herd.expectant_count} already-expectant animal(s) plus an assumed ${(of.herd.annual_calving_rate * 100).toFixed(0)}% annual calving rate and ${(of.herd.annual_mortality_rate * 100).toFixed(0)}% annual mortality. A physical-asset trend for the underwriter, never a credit score.</p>
+      <div class="metrics-grid-4">
+        <div class="metric-tile"><div class="metric-label">Mature now</div><div class="metric-value">${first.mature_female_count}</div></div>
+        <div class="metric-tile"><div class="metric-label">Mature at month ${of.horizon_months}</div><div class="metric-value">${last.mature_female_count}</div></div>
+        <div class="metric-tile"><div class="metric-label">Herd growth</div><div class="metric-value">${herdGrowthPct}%</div></div>
+        <div class="metric-tile"><div class="metric-label">Milk income at month ${of.horizon_months}</div><div class="metric-value">KES ${last.projected_monthly_milk_income.toLocaleString()}/mo</div></div>
+      </div>
+      <div class="details-table">${milestoneRows}</div>`;
   }
 
   function renderPortfolioPage(data) {

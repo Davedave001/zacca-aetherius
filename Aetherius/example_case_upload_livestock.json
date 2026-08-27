@@ -1,0 +1,45 @@
+{
+  "consent": {
+    "subject_pseudo_id": "F2201"
+  },
+  "contradiction": {
+    "stated": {
+      "application_id": "F2201",
+      "stated_income_monthly": 65000,
+      "stated_employer": "Ministry of Education"
+    },
+    "observed": {
+      "application_id": "F2201",
+      "mpesa_inflow_monthly": 45000,
+      "payroll_reference_present": true,
+      "counterparty_consistency": 0.85,
+      "evaluation_month": 1
+    },
+    "livelihood": [
+      { "activity_type": "formal_employment", "expected_monthly_contribution": 45000 },
+      {
+        "activity_type": "dairy_farming",
+        "expected_monthly_contribution": 27000,
+        "input_cost_monthly": 2500,
+        "low_season_months": [1, 2],
+        "low_season_factor": 0.5
+      }
+    ]
+  },
+  "output_forecast": {
+    "herd": {
+      "application_id": "F2201",
+      "livestock_type": "dairy_cattle",
+      "mature_female_count": 6,
+      "immature_female_count": 2,
+      "expectant_count": 3,
+      "avg_monthly_milk_yield_per_mature": 250,
+      "milk_price_per_litre": 45,
+      "annual_calving_rate": 0.8,
+      "annual_mortality_rate": 0.04,
+      "months_to_maturity": 24,
+      "gestation_months": 9
+    },
+    "horizon_months": 24
+  }
+}
