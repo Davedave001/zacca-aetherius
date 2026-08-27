@@ -36,6 +36,12 @@ privatethoughts.jsonl
 # Your secrets should ONLY exist in the Hugging Face UI.
 .env
 .env.*
+# The Coolify env-var reference (real values never go in it) is meant to be committed —
+# this repo's root .gitignore already carves out the same exception for the same reason;
+# this file needs its own copy of that exception since a more specific .gitignore's plain
+# .env.* rule wins over a parent .gitignore's negation, not the other way round. Confirmed
+# via `git check-ignore -v` that Aetherius/.env.example was silently excluded without this.
+!.env.example
 secrets.toml
 
 # --- IDE & OS Specific Files ---

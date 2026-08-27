@@ -210,13 +210,52 @@ async def _console_upload(request: Request):
     here. Accepts one or more of the top-level sections (fraud_ring, cascade_risk,
     contradiction, portfolio_risk); sections omitted from the payload keep whatever
     they were before. Persisted to /data so it survives a container restart.
+
+    Requires a "consent" block naming a subject with a real, granted, in-scope record
+    — see POST /v1/console/consent/grant. A missing/expired/out-of-scope record is a
+    403 (the request is well-formed, it's just not authorised), not a 400 or 500.
     """
+    from zacca_dcs.governance.consent import ConsentError
+
     try:
         from console_data import save_case_book
 
         payload = await request.json()
         summary = save_case_book(payload)
         return {"status": "ok", **summary}
+    except ConsentError as e:
+        return JSONResponse({"status": "error", "detail": str(e)}, status_code=403)
+    except ValueError as e:
+        return JSONResponse({"status": "error", "detail": str(e)}, status_code=400)
+    except Exception as e:
+        return JSONResponse({"status": "error", "detail": str(e)}, status_code=500)
+
+
+@api_app.post("/v1/console/consent/grant")
+async def _console_consent_grant(request: Request):
+    """Grant (or replace) consent for a subject to have their data ingested via
+    console uploads / the automated file-drop poller. No auth in front of this —
+    consistent with this whole deployment's earlier, explicit "no auth" decision (see
+    DEPLOYMENT.md) — so treat this endpoint itself as sensitive until that changes.
+    """
+    try:
+        import datetime
+
+        from console_data import grant_consent
+
+        payload = await request.json()
+        subject_pseudo_id = payload.get("subject_pseudo_id")
+        if not subject_pseudo_id:
+            raise ValueError("subject_pseudo_id is required")
+        expires_at_raw = payload.get("expires_at")
+        expires_at = datetime.datetime.fromisoformat(expires_at_raw) if expires_at_raw else None
+        record = grant_consent(
+            subject_pseudo_id,
+            lawful_basis=payload.get("lawful_basis", "consent"),
+            scope=payload.get("scope"),
+            expires_at=expires_at,
+        )
+        return {"status": "ok", "record": record}
     except ValueError as e:
         return JSONResponse({"status": "error", "detail": str(e)}, status_code=400)
     except Exception as e:
@@ -843,6 +882,14 @@ if __name__ == "__main__":
             print(f">>> BOOT ERROR: {e}", flush=True)
 
     threading.Thread(target=initialize_mind, daemon=True).start()
+
+    # 1b. Start the automated case-ingestion poller — watches /data/incoming (or
+    #     $CASE_INGESTION_DIR) for dropped case files and ingests them through the same
+    #     consent-checked save_case_book() the console's manual upload uses. See
+    #     case_ingestion_poller.py's own docstring for what's real vs. simulated here.
+    from case_ingestion_poller import start_case_ingestion_poller
+
+    start_case_ingestion_poller()
 
     # 2. Mount the full Gradio tab interface (chess, memory explorer, control panel,
     #    telemetry, CDDA, etc.) onto api_app at /gradio — fully preserved, nothing

@@ -10,11 +10,15 @@ Two data sources, same computation path either way:
     fraud-ring/cascade-risk/portfolio sections on whatever they were before (example or
     a prior upload), rather than requiring one all-or-nothing payload.
 
-Still true, unchanged from before: this is one underwriter's case file at a time, not a
-live lender data feed — there is no per-borrower consent gate here yet (the console has
-no notion of a per-subject ConsentRecord the way `governance.consent` expects; building
-that out is real work, not something to fake with a placeholder check), so treat this as
-a staff-uploaded working file, not a production ingestion pipeline.
+Consent is now real, not a stated gap: `save_case_book` requires a `"consent"` block
+naming the subject the upload is about, looks it up in a persistent `ConsentStore`
+(SQLite, survives restarts, `/data/consent_store.sqlite3`), and refuses the upload with a
+clear `ConsentError` if that subject hasn't consented to every section being written.
+Grant consent via `POST /v1/console/consent/grant` before a subject's first upload — see
+`DEPLOYMENT.md`. This is still one case at a time, human- or poller-triggered (see
+`case_ingestion_poller.py`), not a connector to a lender's live consent database — that
+would need the lender's own consent records as the source of truth, which don't exist
+here to connect to.
 """
 
 from __future__ import annotations
@@ -25,6 +29,8 @@ import os
 from dataclasses import asdict
 from typing import Any
 
+from zacca_dcs.governance.consent import require_consent
+from zacca_dcs.governance.consent_store import ConsentStore
 from zacca_dcs.portfolio_risk.macro import macro_adjusted_pd
 from zacca_dcs.portfolio_risk.schema import MacroIndicators, PortfolioAssumptions
 from zacca_dcs.portfolio_risk.simulation import simulate_portfolio_losses
@@ -41,6 +47,49 @@ from zacca_dcs.wedges.fraud_ring.graph import FraudRingGraph
 from zacca_dcs.wedges.fraud_ring.schema import Application, LinkageSignal
 
 _CASE_BOOK_PATH = "/data/console_case_book.json"
+_CONSENT_DB_PATH = "/data/consent_store.sqlite3"
+
+# All four wedge sections double as the consent "data category" names checked against a
+# subject's granted scope — see save_case_book(). Kept in one place so a new section
+# can't be added to the upload schema without also updating what consent covers it.
+_SECTION_NAMES = ("fraud_ring", "cascade_risk", "contradiction", "portfolio_risk")
+
+# Seeded lazily (first call to save_case_book, never at import time — see
+# ConsentStore's own docstring on why construction must not touch the filesystem) so
+# the bundled example_case_upload.json works on a fresh deployment without an operator
+# having to call the grant endpoint first. Any OTHER subject still needs real consent
+# granted before their first upload — this seed covers nothing else.
+_DEMO_CONSENT_SUBJECT = "C0450"
+
+# Constructing a ConsentStore does no I/O (see its own docstring) — safe at import time
+# even before /data exists, e.g. when this module is merely imported for testing.
+consent_store = ConsentStore(_CONSENT_DB_PATH)
+
+
+def _ensure_demo_consent_seeded() -> None:
+    if consent_store.get(_DEMO_CONSENT_SUBJECT) is None:
+        consent_store.grant(_DEMO_CONSENT_SUBJECT, lawful_basis="consent", scope=list(_SECTION_NAMES))
+
+
+def grant_consent(
+    subject_pseudo_id: str,
+    *,
+    lawful_basis: str = "consent",
+    scope: list[str] | None = None,
+    expires_at: datetime.datetime | None = None,
+) -> dict[str, Any]:
+    """Grant consent for a subject to have their data ingested via console uploads.
+    `scope` defaults to all four sections — narrow it if the real consent only covers
+    some of them (e.g. a SACCO's data-sharing agreement might cover cascade_risk only)."""
+    record = consent_store.grant(
+        subject_pseudo_id, lawful_basis=lawful_basis, scope=scope or list(_SECTION_NAMES), expires_at=expires_at
+    )
+    return {
+        "subject_pseudo_id": record.subject_pseudo_id,
+        "lawful_basis": record.lawful_basis,
+        "scope": record.scope,
+        "expires_at": record.expires_at.isoformat() if record.expires_at else None,
+    }
 
 
 # ── Persisted case book (uploaded sections override the built-in example) ────────────────
@@ -262,11 +311,37 @@ def build_console_data() -> dict[str, Any]:
 
 
 def save_case_book(payload: dict[str, Any]) -> dict[str, Any]:
-    """Validate and persist an uploaded case file. Only the sections present in
-    `payload` are touched — omitted sections keep whatever they were before (example
-    or a prior upload). Raises on the first invalid section, with a clear message
-    naming which one, rather than a bare Pydantic traceback.
+    """Validate, consent-check, and persist an uploaded case file. Only the sections
+    present in `payload` are touched — omitted sections keep whatever they were before
+    (example or a prior upload). Raises on the first invalid section, with a clear
+    message naming which one, rather than a bare Pydantic traceback.
+
+    Consent is checked BEFORE anything is parsed or written: `payload["consent"]` must
+    name a subject who has a granted, in-scope, unexpired record (via `ConsentStore`)
+    covering every section this specific call is about to write. This is the same
+    `require_consent` used by every `ReadOnlyConnector` — no separate, weaker check
+    for the console's upload path.
     """
+    _ensure_demo_consent_seeded()
+
+    consent_block = payload.get("consent")
+    if not consent_block or not consent_block.get("subject_pseudo_id"):
+        raise ValueError(
+            'Missing required "consent" block — expected {"consent": {"subject_pseudo_id": "..."}}. '
+            "Grant consent for that subject via POST /v1/console/consent/grant first."
+        )
+    subject_pseudo_id = consent_block["subject_pseudo_id"]
+    sections_present = [name for name in _SECTION_NAMES if name in payload]
+    if not sections_present:
+        raise ValueError(
+            "No recognised sections in the upload — expected one or more of: "
+            + ", ".join(_SECTION_NAMES)
+        )
+
+    record = consent_store.get(subject_pseudo_id)
+    for section_name in sections_present:
+        require_consent(record, data_category=section_name)  # raises ConsentError, uncaught here on purpose
+
     stored = _load_stored_case_book()
     ingested: list[str] = []
 
@@ -302,11 +377,7 @@ def save_case_book(payload: dict[str, Any]) -> dict[str, Any]:
         stored["portfolio_risk"] = payload["portfolio_risk"]
         ingested.append("updated portfolio assumptions")
 
-    if not ingested:
-        raise ValueError(
-            "No recognised sections in the upload — expected one or more of: "
-            "fraud_ring, cascade_risk, contradiction, portfolio_risk."
-        )
-
+    # `ingested` is guaranteed non-empty here: `sections_present` (checked above) and the
+    # `if "<section>" in payload` branches below it are built from the same condition set.
     _save_stored_case_book(stored)
     return {"ingested": ingested}

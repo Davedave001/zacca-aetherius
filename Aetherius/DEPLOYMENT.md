@@ -17,7 +17,8 @@ a separate server. There is no independently deployable "API-only" build — dep
 | `GET /` | the console (`web/index.html`) — the primary UI |
 | `POST /v1/chat` | real chat — calls `runtime.chat_and_update()`, the same function the Gradio Chat tab uses |
 | `GET /v1/console/data` | Queue/Clusters/Cascades/Contradictions/Portfolio data — computed by actually running the `zacca_dcs` wedges in-process (see below), not hardcoded |
-| `POST /v1/console/upload` | ingest a case file (the chat panel's paperclip button) — see "Uploading a real case" below |
+| `POST /v1/console/upload` | ingest a case file (the chat panel's paperclip button) — consent-checked, see "Uploading a real case" below |
+| `POST /v1/console/consent/grant` | grant/replace a subject's consent record — required before their first upload |
 | `/gradio` | the full original Gradio tab interface (chat, telemetry, chess, creative suite, memory explorer, control panel, CDDA, etc.) — unchanged, just no longer the default landing page |
 | `/substrate/*` | the Substrate bridge endpoints (heartbeat/memory/register/think/status), gated by `SUBSTRATE_SECRET` |
 
@@ -73,13 +74,56 @@ the console simulates the single most fragile member's default automatically
 Persisted at `/data/console_case_book.json` — survives a container restart, resets only
 if you upload a new value for that section or the volume is wiped.
 
-**Known gap, stated plainly:** there is no per-borrower consent gate on this upload path.
-`governance.consent`'s `ConsentRecord` model assumes a lawful-basis record already exists
-per subject — the console has no such record store yet, so building a real gate here
-would be a placeholder check, not a real one. Treat this as a staff working file for
-manual case review, not a production ingestion pipeline, until that's built properly.
+Every upload requires a `"consent"` block naming the subject it's about:
 
-**Keeping the copy in sync:** `zacca_dcs/` here is a plain file copy of
+```json
+{ "consent": { "subject_pseudo_id": "C0450" }, "contradiction": { ... } }
+```
+
+`save_case_book` looks that subject up in a real, persistent `ConsentStore`
+(`zacca_dcs/governance/consent_store.py`, SQLite, `/data/consent_store.sqlite3`) and
+refuses the upload with a `403` if there's no granted, in-scope, unexpired record
+covering every section in the payload — the exact same `require_consent` every
+`ReadOnlyConnector` uses, not a separate or weaker check for this path. `C0450` (the
+bundled example's subject) is seeded automatically on first use so the sample works out
+of the box; every other subject needs consent granted first:
+
+```bash
+curl -X POST https://aetherius.zacca.ai/v1/console/consent/grant \
+  -H "Content-Type: application/json" \
+  -d '{"subject_pseudo_id": "your-subject-id", "scope": ["contradiction", "cascade_risk"]}'
+```
+
+`scope` defaults to all four sections if omitted; `lawful_basis` defaults to `"consent"`
+(the other DPA 2019 basis this system recognises is `"contract"`); `expires_at` is
+optional (ISO 8601). **No auth in front of this endpoint** — same explicit "no auth on
+this deployment" decision as everywhere else here (see the licensing/access-control
+history in this file) — so treat the grant endpoint itself as sensitive until that
+changes, not as a detail to overlook.
+
+## Automated ingestion — no human has to click anything
+
+`case_ingestion_poller.py` runs a background thread (started in `app.py`'s `__main__`,
+same pattern as `initialize_mind`) that watches a directory — `/data/incoming` by
+default, override with `CASE_INGESTION_DIR` — every `CASE_INGESTION_POLL_SECONDS`
+(default 15) for `*.json` files shaped exactly like a manual upload (consent block
+included). Each file is ingested through the **same** `save_case_book()` the paperclip
+button calls — identical consent enforcement and validation, no separate or weaker
+automated path — then moved to `processed/` on success or `rejected/` on failure, each
+with a `.result.json` sidecar recording what happened, so nothing is silently reprocessed
+or silently dropped.
+
+**What's real vs. simulated, stated plainly:** the ingestion, validation, and consent
+enforcement are real — verified end to end (a valid drop gets ingested and moved to
+`processed/`; an unconsented drop gets rejected and moved to `rejected/` with the reason)
+before this was wired in. What's simulated is the *source*: there is no real lender API
+this polls — "the lender's system" is a directory on this container's own volume. Point
+`CASE_INGESTION_DIR` at a real mounted export location (an SFTP mount, an S3 sync
+target) once one exists, and nothing else about this module needs to change — it only
+ever reads files already sitting in a directory, it never reaches out to a network
+endpoint on its own.
+
+**Keeping the zacca_dcs copy in sync:** `zacca_dcs/` here is a plain file copy of
 `../src/zacca_dcs`, made necessary because Coolify's Docker build context is
 `Aetherius/` only and Docker cannot `COPY` from outside its build context. Run
 `./sync_zacca_dcs.sh` after any change to `src/zacca_dcs/` and commit the result — it
