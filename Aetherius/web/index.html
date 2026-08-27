@@ -1800,7 +1800,8 @@
         <div class="metric-tile"><div class="metric-label">VaR 95</div><div class="metric-value">${toMillions(pr.risk_profile.value_at_risk_95)}</div></div>
         <div class="metric-tile"><div class="metric-label">VaR 99</div><div class="metric-value">${toMillions(pr.risk_profile.value_at_risk_99)}</div></div>
       </div>
-      ${renderLearnedPdSection(pr.learned_pd, toMillions)}`;
+      ${renderLearnedPdSection(pr.learned_pd, toMillions)}
+      ${renderRealTimeAdjustmentSection(pr.real_time_adjustment, toMillions)}`;
   }
 
   function renderLearnedPdSection(learned, toMillions) {
@@ -1828,6 +1829,41 @@
         <div class="metric-tile"><div class="metric-label">Expected loss</div><div class="metric-value">${toMillions(learned.risk_profile.expected_loss)}</div></div>
         <div class="metric-tile"><div class="metric-label">VaR 95</div><div class="metric-value">${toMillions(learned.risk_profile.value_at_risk_95)}</div></div>
         <div class="metric-tile"><div class="metric-label">VaR 99</div><div class="metric-value">${toMillions(learned.risk_profile.value_at_risk_99)}</div></div>
+      </div>`;
+  }
+
+  function renderRealTimeAdjustmentSection(rt, toMillions) {
+    if (!rt) {
+      return `
+        <h3 class="section-label">Real-Time Adjustment <span class="badge mono">live event layer</span></h3>
+        <p class="body-text">No event context supplied with this case — this layer adjusts the macro baseline for currently active weather/election/market shocks (see "events" in an uploaded case).</p>`;
+    }
+    const scopeLabel = [rt.sector, rt.region].filter(Boolean).join(" · ") || "nationwide, all sectors";
+    const eventsHtml = rt.active_events.length
+      ? rt.active_events
+          .map(
+            (e) => `
+              <article class="flag-card tone-warning">
+                <div class="flag-status"><span class="dot"></span>${e.event_type.toUpperCase()} · +${(e.pd_multiplier_addon * 100).toFixed(0)}% PD</div>
+                <p class="flag-desc">${e.description}</p>
+                <div class="details-table">
+                  <div class="details-cell"><div class="cell-label">Active window</div><div class="cell-value">${e.start_date} → ${e.end_date}</div></div>
+                  <div class="details-cell"><div class="cell-label">Scope</div><div class="cell-value">${e.sector || "all sectors"} · ${e.region || "nationwide"}</div></div>
+                </div>
+              </article>`
+          )
+          .join("")
+      : `<p class="body-text">No active event shocks for this scope as of ${rt.as_of}.</p>`;
+
+    return `
+      <h3 class="section-label">Real-Time Adjustment <span class="badge mono">live event layer</span></h3>
+      <p class="body-text">As of ${rt.as_of} (${scopeLabel}) — active weather/election/market shocks layered on top of the macro-adjusted baseline above, same clamp-to-a-valid-probability discipline. Additive to the macro layer, not a replacement for it.</p>
+      ${eventsHtml}
+      <div class="metrics-grid-4">
+        <div class="metric-tile"><div class="metric-label">Real-time PD</div><div class="metric-value">${(rt.adjusted_mean_pd * 100).toFixed(2)}%</div></div>
+        <div class="metric-tile"><div class="metric-label">Expected loss</div><div class="metric-value">${toMillions(rt.risk_profile.expected_loss)}</div></div>
+        <div class="metric-tile"><div class="metric-label">VaR 95</div><div class="metric-value">${toMillions(rt.risk_profile.value_at_risk_95)}</div></div>
+        <div class="metric-tile"><div class="metric-label">VaR 99</div><div class="metric-value">${toMillions(rt.risk_profile.value_at_risk_99)}</div></div>
       </div>`;
   }
 

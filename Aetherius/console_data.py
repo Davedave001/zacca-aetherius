@@ -26,13 +26,14 @@ from __future__ import annotations
 import datetime
 import json
 import os
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 from typing import Any
 
 from zacca_dcs.governance.consent import require_consent
 from zacca_dcs.governance.consent_store import ConsentStore
 from zacca_dcs.output_forecast.livestock import forecast_herd
 from zacca_dcs.output_forecast.schema import HerdProfile
+from zacca_dcs.portfolio_risk.events import EventShock, active_events, real_time_adjusted_pd
 from zacca_dcs.portfolio_risk.learned_pd import estimate_segment_pd, train_segment_pd_model
 from zacca_dcs.portfolio_risk.macro import macro_adjusted_pd
 from zacca_dcs.portfolio_risk.schema import MacroIndicators, PortfolioAssumptions, SegmentProfile
@@ -311,7 +312,21 @@ def _compute_contradiction(
 # ── Portfolio risk (Build Phase 3 extension) ────────────────────────────────────────────
 
 
-def _default_portfolio_risk_objects() -> tuple[PortfolioAssumptions, MacroIndicators | None, SegmentProfile | None]:
+@dataclass
+class _PortfolioEventContext:
+    """Real-time event-shock query context for one portfolio_risk section — see
+    zacca_dcs/portfolio_risk/events.py. Bundled into one object rather than several
+    return values since this whole context travels together (parse -> compute)."""
+
+    shocks: list[EventShock]
+    as_of: datetime.date
+    sector: str | None = None
+    region: str | None = None
+
+
+def _default_portfolio_risk_objects() -> (
+    tuple[PortfolioAssumptions, MacroIndicators | None, SegmentProfile | None, _PortfolioEventContext | None]
+):
     assumptions = PortfolioAssumptions(n_loans=3_000, avg_loan_size=120_000, mean_pd=0.15, loss_given_default=0.5)
     macro = MacroIndicators(as_of="2026-08", inflation_rate_pct=11.0, cbk_policy_rate_pct=14.0)
     # Illustrates the learned layer alongside the lender-supplied assumption above — a
@@ -324,20 +339,49 @@ def _default_portfolio_risk_objects() -> tuple[PortfolioAssumptions, MacroIndica
         historical_late_payment_rate=0.15,
         portfolio_growth_rate_pct=40.0,
     )
-    return assumptions, macro, segment
+    # Illustrates the real-time event layer: a nationwide, sector-agnostic shock (an
+    # election period affects urban and rural business alike) active around the same
+    # `as_of` window as the macro snapshot above.
+    events = _PortfolioEventContext(
+        shocks=[
+            EventShock(
+                event_type="election",
+                description="General election period — business activity historically dips during campaign season.",
+                pd_multiplier_addon=0.08,
+                start_date=datetime.date(2026, 7, 15),
+                end_date=datetime.date(2026, 9, 15),
+            )
+        ],
+        as_of=datetime.date(2026, 8, 15),
+    )
+    return assumptions, macro, segment, events
 
 
 def _parse_portfolio_risk_objects(
     section: dict[str, Any],
-) -> tuple[PortfolioAssumptions, MacroIndicators | None, SegmentProfile | None]:
+) -> tuple[PortfolioAssumptions, MacroIndicators | None, SegmentProfile | None, _PortfolioEventContext | None]:
     assumptions = PortfolioAssumptions(**section["assumptions"])
     macro = MacroIndicators(**section["macro"]) if section.get("macro") else None
     segment = SegmentProfile(**section["segment"]) if section.get("segment") else None
-    return assumptions, macro, segment
+    events_section = section.get("events")
+    events = (
+        _PortfolioEventContext(
+            shocks=[EventShock(**e) for e in events_section.get("shocks", [])],
+            as_of=datetime.date.fromisoformat(events_section["as_of"]),
+            sector=events_section.get("sector"),
+            region=events_section.get("region"),
+        )
+        if events_section
+        else None
+    )
+    return assumptions, macro, segment, events
 
 
 def _compute_portfolio_risk(
-    assumptions: PortfolioAssumptions, macro: MacroIndicators | None, segment: SegmentProfile | None
+    assumptions: PortfolioAssumptions,
+    macro: MacroIndicators | None,
+    segment: SegmentProfile | None,
+    events: _PortfolioEventContext | None,
 ) -> dict[str, Any]:
     adjusted_pd = macro_adjusted_pd(assumptions.mean_pd, macro) if macro else assumptions.mean_pd
     profile = simulate_portfolio_losses(assumptions, macro_adjusted_mean_pd=adjusted_pd, n_simulations=2000, seed=42)
@@ -361,11 +405,37 @@ def _compute_portfolio_risk(
             "risk_profile": asdict(learned_profile),
         }
 
+    real_time_adjustment: dict[str, Any] | None = None
+    if events is not None:
+        # Same additive-comparison pattern as learned_pd above — the macro-adjusted
+        # profile above is untouched; this is "if today's active event shocks were
+        # layered on top too, what would the book's loss look like right now."
+        real_time_pd = real_time_adjusted_pd(
+            assumptions.mean_pd, macro, events.shocks, as_of=events.as_of, sector=events.sector, region=events.region
+        )
+        active = active_events(events.shocks, as_of=events.as_of, sector=events.sector, region=events.region)
+        real_time_assumptions = PortfolioAssumptions(
+            n_loans=assumptions.n_loans,
+            avg_loan_size=assumptions.avg_loan_size,
+            mean_pd=real_time_pd,
+            loss_given_default=assumptions.loss_given_default,
+        )
+        real_time_profile = simulate_portfolio_losses(real_time_assumptions, n_simulations=2000, seed=42)
+        real_time_adjustment = {
+            "as_of": events.as_of.isoformat(),
+            "sector": events.sector,
+            "region": events.region,
+            "active_events": [e.model_dump(mode="json") for e in active],
+            "adjusted_mean_pd": round(real_time_pd, 4),
+            "risk_profile": asdict(real_time_profile),
+        }
+
     return {
         "assumptions": assumptions.model_dump(),
         "macro": macro.model_dump() if macro else None,
         "risk_profile": asdict(profile),
         "learned_pd": learned_pd,
+        "real_time_adjustment": real_time_adjustment,
     }
 
 
@@ -423,10 +493,10 @@ def build_console_data() -> dict[str, Any]:
     contradiction = _compute_contradiction(stated, observed, business_context, livelihood)
 
     if "portfolio_risk" in case_book:
-        assumptions, macro, segment = _parse_portfolio_risk_objects(case_book["portfolio_risk"])
+        assumptions, macro, segment, events = _parse_portfolio_risk_objects(case_book["portfolio_risk"])
     else:
-        assumptions, macro, segment = _default_portfolio_risk_objects()
-    portfolio_risk = _compute_portfolio_risk(assumptions, macro, segment)
+        assumptions, macro, segment, events = _default_portfolio_risk_objects()
+    portfolio_risk = _compute_portfolio_risk(assumptions, macro, segment, events)
 
     if "output_forecast" in case_book:
         herd, horizon_months = _parse_output_forecast_objects(case_book["output_forecast"])
@@ -505,7 +575,7 @@ def save_case_book(payload: dict[str, Any]) -> dict[str, Any]:
 
     if "portfolio_risk" in payload:
         try:
-            _assumptions, _macro, _segment = _parse_portfolio_risk_objects(payload["portfolio_risk"])
+            _assumptions, _macro, _segment, _events = _parse_portfolio_risk_objects(payload["portfolio_risk"])
         except Exception as e:
             raise ValueError(f"portfolio_risk section: {e}") from e
         stored["portfolio_risk"] = payload["portfolio_risk"]

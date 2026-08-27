@@ -60,7 +60,7 @@ prior upload) rather than resetting:
   "fraud_ring":     { "applications": [...], "signals": [...] },
   "cascade_risk":   { "members": [...], "loans": [...], "links": [...], "origin_member_id": "M1" },
   "contradiction":    { "stated": {...}, "observed": {...}, "business_context": {...}, "livelihood": [{...}, ...] },
-  "portfolio_risk":   { "assumptions": {...}, "macro": {...}, "segment": {...} },
+  "portfolio_risk":   { "assumptions": {...}, "macro": {...}, "segment": {...}, "events": {...} },
   "output_forecast":  { "herd": {...}, "horizon_months": 24 }
 }
 ```
@@ -202,6 +202,57 @@ curl -X POST https://aetherius.zacca.ai/v1/console/portfolio/estimate-pd \
 Synthetic-only until a pilot lender's real segment history exists, stated in
 `learned_pd.py`'s own docstring — same honesty pattern as the confidence layer's
 `training.py`. Nothing downstream needs to change when real data replaces it.
+
+## Real-time event layer — weather/election/market shocks
+
+`zacca_dcs/portfolio_risk/events.py` is the "Palantir-style real-time decisioning" piece
+of the product framework: `MacroIndicators` moves quarterly, but a declared drought, an
+election period, or a fuel-price spike can shift a specific sector's risk within days.
+An `EventShock` is a dated, sector/region-scoped, already-assigned PD adjustment;
+`real_time_adjusted_pd()` layers active shocks on top of the existing macro baseline
+WITHOUT changing `macro_adjusted_pd()` itself — pure composition. Same boundary as
+everything else here: it moves a portfolio-segment baseline, never an individual
+borrower's score.
+
+**Stated plainly, same honesty pattern as the automated-ingestion caveat above:**
+`EventFeedConnector` is the pluggable interface a real news/weather/election API would
+implement — today it's backed by a manually curated event list passed in at
+construction, not a live feed. Point it at a real source later (a weather-agency API, an
+election-calendar feed) and nothing downstream changes.
+
+Add an `"events"` block to `portfolio_risk` in an uploaded case — additive to the macro
+layer, producing a *third* side-by-side risk profile the Portfolio tab renders next to
+the lender-supplied and learned-PD ones:
+
+```json
+{
+  "portfolio_risk": {
+    "assumptions": { "n_loans": 1000, "avg_loan_size": 40000, "mean_pd": 0.10 },
+    "events": {
+      "shocks": [
+        {
+          "event_type": "weather",
+          "description": "Drought declared in Kajiado County",
+          "sector": "agriculture",
+          "region": "Kajiado",
+          "pd_multiplier_addon": 0.15,
+          "start_date": "2026-03-01",
+          "end_date": "2026-06-30"
+        }
+      ],
+      "as_of": "2026-04-01",
+      "sector": "agriculture",
+      "region": "Kajiado"
+    }
+  }
+}
+```
+
+`sector`/`region` on the query narrow which events apply — an event with `sector: null`
+(or `region: null`) applies regardless of what's queried; a sector-scoped event only
+applies when the query's sector matches or is itself unspecified. Only events whose
+`start_date`/`end_date` window contains `as_of` are active. The bundled default example
+(no upload needed) shows a nationwide election-period shock active around August 2026.
 
 **Keeping the zacca_dcs copy in sync:** `zacca_dcs/` here is a plain file copy of
 `../src/zacca_dcs`, made necessary because Coolify's Docker build context is
