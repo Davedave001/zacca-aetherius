@@ -39,8 +39,11 @@ from zacca_dcs.wedges.cascade_risk.cascade_sim import capital_readiness, most_fr
 from zacca_dcs.wedges.cascade_risk.guarantor_graph import GuarantorGraph
 from zacca_dcs.wedges.cascade_risk.schema import GuarantorLink, Loan, LoanStatus, Member
 from zacca_dcs.wedges.contradiction.detector import detect as detect_contradiction
+from zacca_dcs.wedges.contradiction.livelihood import combined_business_context
 from zacca_dcs.wedges.contradiction.schema import (
     BusinessProfile,
+    IncomeActivity,
+    LivelihoodProfile,
     ObservedBehavior,
     StatedApplication,
 )
@@ -242,7 +245,7 @@ def _compute_cascade_risk(
 # ── Contradiction (3c) ───────────────────────────────────────────────────────────────────
 
 
-def _default_contradiction_objects() -> tuple[StatedApplication, ObservedBehavior, BusinessProfile | None]:
+def _default_contradiction_objects() -> tuple[StatedApplication, ObservedBehavior, BusinessProfile | None, LivelihoodProfile | None]:
     stated = StatedApplication(application_id="B0117", stated_income_monthly=260_000, stated_employer="")
     observed = ObservedBehavior(
         application_id="B0117",
@@ -259,20 +262,38 @@ def _default_contradiction_objects() -> tuple[StatedApplication, ObservedBehavio
         low_season_months=[4, 11],
         low_season_factor=0.6,
     )
-    return stated, observed, business_context
+    return stated, observed, business_context, None
 
 
 def _parse_contradiction_objects(
     section: dict[str, Any],
-) -> tuple[StatedApplication, ObservedBehavior, BusinessProfile | None]:
+) -> tuple[StatedApplication, ObservedBehavior, BusinessProfile | None, LivelihoodProfile | None]:
     stated = StatedApplication(**section["stated"])
     observed = ObservedBehavior(**section["observed"])
-    business_context = BusinessProfile(**section["business_context"]) if section.get("business_context") else None
-    return stated, observed, business_context
+    livelihood = (
+        LivelihoodProfile(
+            application_id=stated.application_id,
+            activities=[IncomeActivity(**a) for a in section["livelihood"]],
+        )
+        if section.get("livelihood")
+        else None
+    )
+    # A livelihood profile, when present, is the more complete signal (it's WHY
+    # combined_business_context exists) — it derives the seasonal-adjustment context
+    # instead of requiring one hand-authored, taking precedence over a plain
+    # business_context if a case somehow supplies both.
+    if livelihood is not None:
+        business_context = combined_business_context(livelihood, observed.evaluation_month)
+    else:
+        business_context = BusinessProfile(**section["business_context"]) if section.get("business_context") else None
+    return stated, observed, business_context, livelihood
 
 
 def _compute_contradiction(
-    stated: StatedApplication, observed: ObservedBehavior, business_context: BusinessProfile | None
+    stated: StatedApplication,
+    observed: ObservedBehavior,
+    business_context: BusinessProfile | None,
+    livelihood: LivelihoodProfile | None,
 ) -> dict[str, Any]:
     flags = detect_contradiction(stated, observed, business_context=business_context)
     return {
@@ -281,6 +302,7 @@ def _compute_contradiction(
         "stated_income_monthly": stated.stated_income_monthly,
         "observed_inflow_monthly": observed.mpesa_inflow_monthly,
         "business_context": business_context.model_dump() if business_context else None,
+        "livelihood": livelihood.model_dump() if livelihood else None,
     }
 
 
@@ -367,10 +389,10 @@ def build_console_data() -> dict[str, Any]:
     cascade_risk = _compute_cascade_risk(members, loans, links, origin)
 
     if "contradiction" in case_book:
-        stated, observed, business_context = _parse_contradiction_objects(case_book["contradiction"])
+        stated, observed, business_context, livelihood = _parse_contradiction_objects(case_book["contradiction"])
     else:
-        stated, observed, business_context = _default_contradiction_objects()
-    contradiction = _compute_contradiction(stated, observed, business_context)
+        stated, observed, business_context, livelihood = _default_contradiction_objects()
+    contradiction = _compute_contradiction(stated, observed, business_context, livelihood)
 
     if "portfolio_risk" in case_book:
         assumptions, macro, segment = _parse_portfolio_risk_objects(case_book["portfolio_risk"])
@@ -440,7 +462,7 @@ def save_case_book(payload: dict[str, Any]) -> dict[str, Any]:
 
     if "contradiction" in payload:
         try:
-            stated, _observed, _ctx = _parse_contradiction_objects(payload["contradiction"])
+            stated, _observed, _ctx, _livelihood = _parse_contradiction_objects(payload["contradiction"])
         except Exception as e:
             raise ValueError(f"contradiction section: {e}") from e
         stored["contradiction"] = payload["contradiction"]

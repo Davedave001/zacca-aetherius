@@ -1693,14 +1693,34 @@
           .join("")
       : `<p class="body-text">No contradictions — stated and observed are consistent for this application.</p>`;
 
-    const contextHtml = c.business_context
-      ? `
+    const contextHtml =
+      c.business_context && !c.livelihood
+        ? `
         <h3 class="section-label">Business context</h3>
         <ul class="context-list">
           <li><span class="icon sm" data-icon="tag"></span>Business type: ${c.business_context.business_type}</li>
           <li><span class="icon sm" data-icon="pin"></span>Location: ${c.business_context.location}</li>
           <li><span class="icon sm" data-icon="folder"></span>Records: ${c.business_context.record_keeping_method}</li>
         </ul>`
+        : "";
+
+    const activityLabel = { formal_employment: "Formal employment" };
+    const livelihoodHtml = c.livelihood
+      ? `
+        <h3 class="section-label">Livelihood visibility <span class="badge mono">${c.livelihood.activities.length} income stream${c.livelihood.activities.length === 1 ? "" : "s"}</span></h3>
+        <p class="body-text">More than one concurrent income activity is visible for this applicant — the seasonal tolerance above blends all of them, so a stable stream dampens a seasonal one instead of either being judged alone.</p>
+        <div class="context-list">
+          ${c.livelihood.activities
+            .map((a) => {
+              const label = activityLabel[a.activity_type] || a.activity_type.replace(/_/g, " ");
+              const seasonal = a.low_season_months.length
+                ? ` · low season: month(s) ${a.low_season_months.join(", ")} (×${a.low_season_factor})`
+                : " · not seasonal";
+              const cost = a.input_cost_monthly ? ` · input costs KES ${a.input_cost_monthly.toLocaleString()}/mo` : "";
+              return `<div class="details-row"><div class="cell-label">${label}</div><div class="cell-value">KES ${a.expected_monthly_contribution.toLocaleString()}/mo${cost}${seasonal}</div></div>`;
+            })
+            .join("")}
+        </div>`
       : "";
 
     container.innerHTML = `
@@ -1710,6 +1730,7 @@
         <div class="details-cell"><div class="cell-label">Observed inflow (mo)</div><div class="cell-value">KES ${c.observed_inflow_monthly.toLocaleString()}</div></div>
       </div>
       ${contextHtml}
+      ${livelihoodHtml}
       <h3 class="section-label">Flags (${c.flags.length})</h3>
       ${flagsHtml}`;
     renderIcons(container);

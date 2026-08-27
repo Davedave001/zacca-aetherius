@@ -59,7 +59,7 @@ prior upload) rather than resetting:
 {
   "fraud_ring":     { "applications": [...], "signals": [...] },
   "cascade_risk":   { "members": [...], "loans": [...], "links": [...], "origin_member_id": "M1" },
-  "contradiction":  { "stated": {...}, "observed": {...}, "business_context": {...} },
+  "contradiction":  { "stated": {...}, "observed": {...}, "business_context": {...}, "livelihood": [{...}, ...] },
   "portfolio_risk": { "assumptions": {...}, "macro": {...}, "segment": {...} }
 }
 ```
@@ -71,6 +71,25 @@ naming which section and field failed, not a silent wrong answer. `cascade_risk`
 the console simulates the single most fragile member's default automatically
 (`most_fragile()`); omit `macro` and the portfolio simulation runs on the raw, unadjusted
 `mean_pd`.
+
+`contradiction`'s `livelihood` is optional and, when present, takes over from a
+hand-authored `business_context` (both describe the same thing — the seasonal-tolerance
+context — `livelihood` is just the more complete way to state it, as several concurrent
+activities instead of one). Each entry is an `IncomeActivity`:
+
+```json
+{
+  "livelihood": [
+    { "activity_type": "formal_employment", "expected_monthly_contribution": 45000 },
+    { "activity_type": "dairy_farming", "expected_monthly_contribution": 20000, "input_cost_monthly": 2000, "low_season_months": [1, 2], "low_season_factor": 0.5 }
+  ]
+}
+```
+
+`combined_business_context()` blends every activity's normal-vs-this-month net
+contribution (gross minus `input_cost_monthly`) into one seasonal-tolerance factor, so a
+large stable stream (the salary above) dampens a small seasonal one instead of either
+being judged in isolation — see `zacca_dcs/wedges/contradiction/livelihood.py`.
 
 Persisted at `/data/console_case_book.json` — survives a container restart, resets only
 if you upload a new value for that section or the volume is wiped.
