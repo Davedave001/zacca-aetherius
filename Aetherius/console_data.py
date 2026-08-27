@@ -31,8 +31,9 @@ from typing import Any
 
 from zacca_dcs.governance.consent import require_consent
 from zacca_dcs.governance.consent_store import ConsentStore
+from zacca_dcs.portfolio_risk.learned_pd import estimate_segment_pd, train_segment_pd_model
 from zacca_dcs.portfolio_risk.macro import macro_adjusted_pd
-from zacca_dcs.portfolio_risk.schema import MacroIndicators, PortfolioAssumptions
+from zacca_dcs.portfolio_risk.schema import MacroIndicators, PortfolioAssumptions, SegmentProfile
 from zacca_dcs.portfolio_risk.simulation import simulate_portfolio_losses
 from zacca_dcs.wedges.cascade_risk.cascade_sim import capital_readiness, most_fragile, simulate_default
 from zacca_dcs.wedges.cascade_risk.guarantor_graph import GuarantorGraph
@@ -64,6 +65,12 @@ _DEMO_CONSENT_SUBJECT = "C0450"
 # Constructing a ConsentStore does no I/O (see its own docstring) — safe at import time
 # even before /data exists, e.g. when this module is merely imported for testing.
 consent_store = ConsentStore(_CONSENT_DB_PATH)
+
+# Trained once per process, at import time — pure computation on synthetic data (see
+# learned_pd.py's docstring), no filesystem I/O, so eager training here is safe and
+# means every request shares one model instead of retraining it (deterministically,
+# but wastefully) on every call.
+_segment_pd_model = train_segment_pd_model()
 
 
 def _ensure_demo_consent_seeded() -> None:
@@ -280,25 +287,61 @@ def _compute_contradiction(
 # ── Portfolio risk (Build Phase 3 extension) ────────────────────────────────────────────
 
 
-def _default_portfolio_risk_objects() -> tuple[PortfolioAssumptions, MacroIndicators | None]:
+def _default_portfolio_risk_objects() -> tuple[PortfolioAssumptions, MacroIndicators | None, SegmentProfile | None]:
     assumptions = PortfolioAssumptions(n_loans=3_000, avg_loan_size=120_000, mean_pd=0.15, loss_given_default=0.5)
     macro = MacroIndicators(as_of="2026-08", inflation_rate_pct=11.0, cbk_policy_rate_pct=14.0)
-    return assumptions, macro
+    # Illustrates the learned layer alongside the lender-supplied assumption above — a
+    # digital lender's short-tenure, high-growth product, the kind of segment history a
+    # SACCO/MFI book like the one `assumptions` describes wouldn't have on its own.
+    segment = SegmentProfile(
+        institution_type="digital_lender",
+        avg_loan_size=15_000,
+        avg_tenure_months=3,
+        historical_late_payment_rate=0.15,
+        portfolio_growth_rate_pct=40.0,
+    )
+    return assumptions, macro, segment
 
 
-def _parse_portfolio_risk_objects(section: dict[str, Any]) -> tuple[PortfolioAssumptions, MacroIndicators | None]:
+def _parse_portfolio_risk_objects(
+    section: dict[str, Any],
+) -> tuple[PortfolioAssumptions, MacroIndicators | None, SegmentProfile | None]:
     assumptions = PortfolioAssumptions(**section["assumptions"])
     macro = MacroIndicators(**section["macro"]) if section.get("macro") else None
-    return assumptions, macro
+    segment = SegmentProfile(**section["segment"]) if section.get("segment") else None
+    return assumptions, macro, segment
 
 
-def _compute_portfolio_risk(assumptions: PortfolioAssumptions, macro: MacroIndicators | None) -> dict[str, Any]:
+def _compute_portfolio_risk(
+    assumptions: PortfolioAssumptions, macro: MacroIndicators | None, segment: SegmentProfile | None
+) -> dict[str, Any]:
     adjusted_pd = macro_adjusted_pd(assumptions.mean_pd, macro) if macro else assumptions.mean_pd
     profile = simulate_portfolio_losses(assumptions, macro_adjusted_mean_pd=adjusted_pd, n_simulations=2000, seed=42)
+
+    learned_pd: dict[str, Any] | None = None
+    if segment is not None:
+        # Deterministic layer above is untouched — this is a SEPARATE, additive
+        # estimate for comparison: "if this segment's own history set the PD instead
+        # of the lender-supplied assumption, what would the book's loss look like."
+        estimated_mean_pd = estimate_segment_pd(segment, model=_segment_pd_model)
+        learned_assumptions = PortfolioAssumptions(
+            n_loans=assumptions.n_loans,
+            avg_loan_size=assumptions.avg_loan_size,
+            mean_pd=estimated_mean_pd,
+            loss_given_default=assumptions.loss_given_default,
+        )
+        learned_profile = simulate_portfolio_losses(learned_assumptions, n_simulations=2000, seed=42)
+        learned_pd = {
+            "segment": segment.model_dump(),
+            "estimated_mean_pd": round(estimated_mean_pd, 4),
+            "risk_profile": asdict(learned_profile),
+        }
+
     return {
         "assumptions": assumptions.model_dump(),
         "macro": macro.model_dump() if macro else None,
         "risk_profile": asdict(profile),
+        "learned_pd": learned_pd,
     }
 
 
@@ -330,10 +373,10 @@ def build_console_data() -> dict[str, Any]:
     contradiction = _compute_contradiction(stated, observed, business_context)
 
     if "portfolio_risk" in case_book:
-        assumptions, macro = _parse_portfolio_risk_objects(case_book["portfolio_risk"])
+        assumptions, macro, segment = _parse_portfolio_risk_objects(case_book["portfolio_risk"])
     else:
-        assumptions, macro = _default_portfolio_risk_objects()
-    portfolio_risk = _compute_portfolio_risk(assumptions, macro)
+        assumptions, macro, segment = _default_portfolio_risk_objects()
+    portfolio_risk = _compute_portfolio_risk(assumptions, macro, segment)
 
     return {
         "fraud_ring": fraud_ring,
@@ -405,7 +448,7 @@ def save_case_book(payload: dict[str, Any]) -> dict[str, Any]:
 
     if "portfolio_risk" in payload:
         try:
-            _assumptions, _macro = _parse_portfolio_risk_objects(payload["portfolio_risk"])
+            _assumptions, _macro, _segment = _parse_portfolio_risk_objects(payload["portfolio_risk"])
         except Exception as e:
             raise ValueError(f"portfolio_risk section: {e}") from e
         stored["portfolio_risk"] = payload["portfolio_risk"]

@@ -1212,6 +1212,37 @@
 
             <h3 class="section-label">Automated Ingestion</h3>
             <div id="ingestion-status"><p class="body-text">Loading…</p></div>
+
+            <h3 class="section-label">Learned Layer — Try a Segment <span class="badge mono">trained model</span></h3>
+            <p class="body-text">Estimate a mean PD for a hypothetical segment (SACCO / digital lender / MFI, by portfolio profile) without editing a case file — the Portfolio tab shows this same model applied to the current case's segment.</p>
+            <form id="segment-pd-form" class="admin-form">
+              <div class="form-row">
+                <label for="segment-institution-type">Institution type</label>
+                <select id="segment-institution-type">
+                  <option value="sacco">SACCO</option>
+                  <option value="digital_lender">Digital lender</option>
+                  <option value="mfi">MFI</option>
+                </select>
+              </div>
+              <div class="form-row">
+                <label for="segment-avg-loan-size">Avg loan size (KES)</label>
+                <input type="number" id="segment-avg-loan-size" value="25000" min="1" required />
+              </div>
+              <div class="form-row">
+                <label for="segment-avg-tenure">Avg tenure (months)</label>
+                <input type="number" id="segment-avg-tenure" value="6" min="1" step="0.5" required />
+              </div>
+              <div class="form-row">
+                <label for="segment-late-rate">Historical late-payment rate (%)</label>
+                <input type="number" id="segment-late-rate" value="10" min="0" max="100" step="0.5" required />
+              </div>
+              <div class="form-row">
+                <label for="segment-growth">Book growth, YoY (%)</label>
+                <input type="number" id="segment-growth" value="15" step="0.5" required />
+              </div>
+              <button type="submit" class="btn-outline" style="align-self: flex-start">Estimate PD</button>
+            </form>
+            <div id="segment-pd-result"></div>
           </section>
         </div>
 
@@ -1710,12 +1741,41 @@
         <div class="details-cell"><div class="cell-label">Loss given default</div><div class="cell-value">${(pr.assumptions.loss_given_default * 100).toFixed(0)}%</div></div>
       </div>
       ${macroHtml}
-      <h3 class="section-label">Simulated risk profile</h3>
+      <h3 class="section-label">Simulated risk profile <span class="badge mono">lender-supplied PD</span></h3>
       <div class="metrics-grid-4">
         <div class="metric-tile"><div class="metric-label">Macro-adjusted PD</div><div class="metric-value">${(pr.risk_profile.macro_adjusted_mean_pd * 100).toFixed(2)}%</div></div>
         <div class="metric-tile"><div class="metric-label">Expected loss</div><div class="metric-value">${toMillions(pr.risk_profile.expected_loss)}</div></div>
         <div class="metric-tile"><div class="metric-label">VaR 95</div><div class="metric-value">${toMillions(pr.risk_profile.value_at_risk_95)}</div></div>
         <div class="metric-tile"><div class="metric-label">VaR 99</div><div class="metric-value">${toMillions(pr.risk_profile.value_at_risk_99)}</div></div>
+      </div>
+      ${renderLearnedPdSection(pr.learned_pd, toMillions)}`;
+  }
+
+  function renderLearnedPdSection(learned, toMillions) {
+    if (!learned) {
+      return `
+        <h3 class="section-label">Learned Layer <span class="badge mono">trained model</span></h3>
+        <p class="body-text">No segment profile supplied with this case — the learned PD estimate needs an institution type and its historical portfolio profile (see "Try a segment" in Admin, or add a "segment" block to an uploaded case).</p>`;
+    }
+    const seg = learned.segment;
+    const institutionLabel = { sacco: "SACCO", digital_lender: "Digital lender", mfi: "MFI" }[seg.institution_type] || seg.institution_type;
+    return `
+      <h3 class="section-label">Learned Layer — Segment PD Estimate <span class="badge mono">trained model</span></h3>
+      <p class="body-text">Estimated from ${institutionLabel} segment history (institution type, avg loan size/tenure, historical late-payment rate, book growth) — a segment-level estimate, never an individual borrower score. Shown alongside the lender-supplied assumption above for comparison, not in place of it.</p>
+      <div class="details-table">
+        <div class="details-cell"><div class="cell-label">Institution type</div><div class="cell-value">${institutionLabel}</div></div>
+        <div class="details-cell"><div class="cell-label">Avg loan size</div><div class="cell-value">KES ${seg.avg_loan_size.toLocaleString()}</div></div>
+        <div class="details-cell"><div class="cell-label">Avg tenure</div><div class="cell-value">${seg.avg_tenure_months} mo</div></div>
+      </div>
+      <div class="details-table">
+        <div class="details-cell"><div class="cell-label">Historical late-payment rate</div><div class="cell-value">${(seg.historical_late_payment_rate * 100).toFixed(1)}%</div></div>
+        <div class="details-cell"><div class="cell-label">Book growth (YoY)</div><div class="cell-value">${seg.portfolio_growth_rate_pct}%</div></div>
+      </div>
+      <div class="metrics-grid-4">
+        <div class="metric-tile"><div class="metric-label">Learned mean PD</div><div class="metric-value">${(learned.estimated_mean_pd * 100).toFixed(2)}%</div></div>
+        <div class="metric-tile"><div class="metric-label">Expected loss</div><div class="metric-value">${toMillions(learned.risk_profile.expected_loss)}</div></div>
+        <div class="metric-tile"><div class="metric-label">VaR 95</div><div class="metric-value">${toMillions(learned.risk_profile.value_at_risk_95)}</div></div>
+        <div class="metric-tile"><div class="metric-label">VaR 99</div><div class="metric-value">${toMillions(learned.risk_profile.value_at_risk_99)}</div></div>
       </div>`;
   }
 
@@ -1820,6 +1880,30 @@
     }
   }
 
+  async function handleEstimateSegmentPd(e) {
+    e.preventDefault();
+    const resultEl = document.getElementById("segment-pd-result");
+    const segment = {
+      institution_type: document.getElementById("segment-institution-type").value,
+      avg_loan_size: Number(document.getElementById("segment-avg-loan-size").value),
+      avg_tenure_months: Number(document.getElementById("segment-avg-tenure").value),
+      historical_late_payment_rate: Number(document.getElementById("segment-late-rate").value) / 100,
+      portfolio_growth_rate_pct: Number(document.getElementById("segment-growth").value),
+    };
+    try {
+      const response = await fetch("/v1/console/portfolio/estimate-pd", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ segment }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || "estimate failed");
+      resultEl.innerHTML = `<p class="body-text">Estimated mean PD: <strong>${(data.estimated_mean_pd * 100).toFixed(2)}%</strong> — a segment-level estimate, not an individual borrower score.</p>`;
+    } catch (err) {
+      resultEl.innerHTML = `<p class="body-text">Error: ${err.message}</p>`;
+    }
+  }
+
   function renderIngestionStatus(status) {
     const container = document.getElementById("ingestion-status");
     const fileRow = (f) => {
@@ -1910,6 +1994,7 @@
 
     document.getElementById("consent-grant-form").addEventListener("submit", handleGrantConsent);
     document.getElementById("lookup-consent-btn").addEventListener("click", handleLookupConsent);
+    document.getElementById("segment-pd-form").addEventListener("submit", handleEstimateSegmentPd);
     document.getElementById("lookup-subject-id").addEventListener("keydown", (e) => {
       if (e.key === "Enter") {
         e.preventDefault();

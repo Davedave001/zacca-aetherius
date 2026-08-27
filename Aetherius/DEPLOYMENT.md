@@ -19,6 +19,7 @@ a separate server. There is no independently deployable "API-only" build — dep
 | `GET /v1/console/data` | Queue/Clusters/Cascades/Contradictions/Portfolio data — computed by actually running the `zacca_dcs` wedges in-process (see below), not hardcoded |
 | `POST /v1/console/upload` | ingest a case file (the chat panel's paperclip button) — consent-checked, see "Uploading a real case" below |
 | `POST /v1/console/consent/grant` | grant/replace a subject's consent record — required before their first upload |
+| `POST /v1/console/portfolio/estimate-pd` | learned layer: estimate a segment's mean PD on demand (Admin tab's "Try a Segment" form) — segment-level only, no consent involved (not borrower data) |
 | `/gradio` | the full original Gradio tab interface (chat, telemetry, chess, creative suite, memory explorer, control panel, CDDA, etc.) — unchanged, just no longer the default landing page |
 | `/substrate/*` | the Substrate bridge endpoints (heartbeat/memory/register/think/status), gated by `SUBSTRATE_SECRET` |
 
@@ -59,7 +60,7 @@ prior upload) rather than resetting:
   "fraud_ring":     { "applications": [...], "signals": [...] },
   "cascade_risk":   { "members": [...], "loans": [...], "links": [...], "origin_member_id": "M1" },
   "contradiction":  { "stated": {...}, "observed": {...}, "business_context": {...} },
-  "portfolio_risk": { "assumptions": {...}, "macro": {...} }
+  "portfolio_risk": { "assumptions": {...}, "macro": {...}, "segment": {...} }
 }
 ```
 
@@ -122,6 +123,34 @@ this polls — "the lender's system" is a directory on this container's own volu
 target) once one exists, and nothing else about this module needs to change — it only
 ever reads files already sitting in a directory, it never reaches out to a network
 endpoint on its own.
+
+## Learned layer — segment-level PD estimation
+
+Explicit product decision (not a default extension): the trained/learned layer now also
+covers `portfolio_risk`, alongside the deterministic wedges, via
+`zacca_dcs/portfolio_risk/learned_pd.py`. It estimates a **segment's** mean PD — an
+institution type (SACCO / digital lender / MFI) plus its portfolio profile (avg loan
+size/tenure, historical late-payment rate, book growth) — from a hand-rolled logistic
+regression trained on synthetic loan-level scenarios. This is the same boundary
+`simulation.py` already enforces: the unit of analysis is a segment, never an individual
+borrower. `SegmentProfile` (`zacca_dcs/portfolio_risk/schema.py`) has no borrower-level
+field, structurally and by test (`test_learned_pd.py`).
+
+The estimate is additive, not a replacement: `portfolio_risk`'s `mean_pd` stays a
+lender-supplied assumption exactly as before, and the optional `"segment"` block in an
+uploaded case (see the JSON shape above) produces a *second*, side-by-side risk profile
+computed at the learned PD instead — the Portfolio tab renders both. Query it ad hoc via
+`POST /v1/console/portfolio/estimate-pd`:
+
+```bash
+curl -X POST https://aetherius.zacca.ai/v1/console/portfolio/estimate-pd \
+  -H "Content-Type: application/json" \
+  -d '{"segment": {"institution_type": "digital_lender", "avg_loan_size": 15000, "avg_tenure_months": 3, "historical_late_payment_rate": 0.15, "portfolio_growth_rate_pct": 40.0}}'
+```
+
+Synthetic-only until a pilot lender's real segment history exists, stated in
+`learned_pd.py`'s own docstring — same honesty pattern as the confidence layer's
+`training.py`. Nothing downstream needs to change when real data replaces it.
 
 **Keeping the zacca_dcs copy in sync:** `zacca_dcs/` here is a plain file copy of
 `../src/zacca_dcs`, made necessary because Coolify's Docker build context is

@@ -292,6 +292,45 @@ async def _console_consent_revoke(request: Request):
         return JSONResponse({"status": "error", "detail": str(e)}, status_code=500)
 
 
+@api_app.post("/v1/console/portfolio/estimate-pd")
+async def _console_portfolio_estimate_pd(request: Request):
+    """Portfolio tab's learned-layer "what if" control: estimate a segment's mean PD
+    from its profile (institution type, avg loan size/tenure, historical late-payment
+    rate, growth) via the trained segment_pd model, and show the loss distribution
+    that PD would imply at the given book size. Segment-level only — no subject/
+    consent involved, since a segment profile is an institutional aggregate, never an
+    individual borrower's data. See zacca_dcs/portfolio_risk/learned_pd.py.
+    """
+    try:
+        from console_data import _segment_pd_model
+        from zacca_dcs.portfolio_risk.learned_pd import estimate_segment_pd
+        from zacca_dcs.portfolio_risk.schema import PortfolioAssumptions, SegmentProfile
+        from zacca_dcs.portfolio_risk.simulation import simulate_portfolio_losses
+
+        payload = await request.json()
+        segment = SegmentProfile(**payload["segment"])
+        estimated_mean_pd = estimate_segment_pd(segment, model=_segment_pd_model)
+
+        response: dict = {"segment": segment.model_dump(), "estimated_mean_pd": round(estimated_mean_pd, 4)}
+        book = payload.get("book")
+        if book:
+            assumptions = PortfolioAssumptions(
+                n_loans=book["n_loans"],
+                avg_loan_size=book["avg_loan_size"],
+                mean_pd=estimated_mean_pd,
+                loss_given_default=book.get("loss_given_default", 0.5),
+            )
+            from dataclasses import asdict
+
+            profile = simulate_portfolio_losses(assumptions, n_simulations=2000, seed=42)
+            response["risk_profile"] = asdict(profile)
+        return response
+    except (KeyError, ValueError) as e:
+        return JSONResponse({"status": "error", "detail": str(e)}, status_code=400)
+    except Exception as e:
+        return JSONResponse({"status": "error", "detail": str(e)}, status_code=500)
+
+
 @api_app.get("/v1/console/ingestion/status")
 async def _console_ingestion_status():
     """Admin tab automated-ingestion panel — what's watched, how often, and the most
