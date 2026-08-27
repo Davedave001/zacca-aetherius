@@ -37,6 +37,14 @@ imported directly by `console_data.py`, which actually calls
 before pushing — ran the exact copy through Python and confirmed the computed severity
 bands, cascade numbers, and portfolio VaR figures, not just that it imports cleanly.
 
+`fraud_ring`'s response also carries the raw graph structure the ring rollup was computed
+from — `nodes` (every application in the case) and `edges` (from `FraudRingGraph.edges()`,
+the shared-identifier links) — for the Queue tab's "Network Snapshot" strip and the
+Clusters tab's full connectivity graph: a force-directed canvas visualization (no
+external graphing library — a ~60-line hand-rolled spring-embedder), colored by the
+worst detected-ring severity each application belongs to. Same data as the `rings` list
+already shown as flag cards, just visualized instead of only tabulated.
+
 **The caveat:** by default, the *input* to those computations is a fixed example case
 book (`console_data.py`'s `_default_*` functions), not a live lender data feed. Uploading
 a real case file (below) replaces this, section by section — but there is still no

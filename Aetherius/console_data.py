@@ -193,7 +193,16 @@ def _compute_fraud_ring(apps: list[Application], signals: list[LinkageSignal]) -
     graph = FraudRingGraph()
     graph.ingest(apps, signals)
     rings = graph.detect_rings()
-    return {"rings": [asdict(r) for r in rings], "n_applications": len(apps)}
+    return {
+        "rings": [asdict(r) for r in rings],
+        "n_applications": len(apps),
+        # Raw graph structure for the console's connectivity visualization — every
+        # application as a node, every shared-identifier link as an edge, regardless of
+        # whether it ended up inside a detected ring. Rings above are the flagged
+        # subset; this is the full picture they were flagged out of.
+        "nodes": [a.application_id for a in apps],
+        "edges": [list(e) for e in graph.edges()],
+    }
 
 
 # ── Cascade risk (3b) ────────────────────────────────────────────────────────────────────

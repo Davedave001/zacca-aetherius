@@ -720,6 +720,49 @@
     font-size: 13px;
   }
 
+  /* ── Network / connectivity graph ──────────────────────────────────── */
+
+  .network-bar .panel-head h2 {
+    font-size: 15px;
+  }
+  .network-bar .panel-head .dim {
+    color: var(--text-faint);
+    font-weight: 500;
+    font-size: 13px;
+  }
+
+  .connectivity-canvas {
+    display: block;
+    width: 100%;
+    height: 320px;
+    border-radius: 10px;
+    background: radial-gradient(circle at 50% 40%, rgba(227, 178, 60, 0.05), transparent 70%), #0d0d0b;
+    border: 1px solid var(--border);
+  }
+  .connectivity-canvas.compact {
+    height: 140px;
+  }
+
+  .graph-legend {
+    display: flex;
+    gap: var(--space-5);
+    flex-wrap: wrap;
+    margin-top: var(--space-3);
+    font-size: 12px;
+    color: var(--text-dim);
+  }
+  .graph-legend .legend-item {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .graph-legend .legend-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    flex: none;
+  }
+
   .portfolio-assumptions {
     display: flex;
     gap: var(--space-6);
@@ -1108,6 +1151,16 @@
             </section>
           </div>
 
+          <!-- Network snapshot strip -->
+          <section class="panel network-bar">
+            <div class="panel-head">
+              <h2>Network Snapshot <span class="dim">(fraud-ring connectivity)</span></h2>
+              <a href="#" class="view-all" data-tab="clusters">Full connectivity graph <span class="icon sm" data-icon="arrow"></span></a>
+            </div>
+            <canvas id="queue-graph-canvas" class="connectivity-canvas compact" width="900" height="140"></canvas>
+            <div id="queue-graph-legend" class="graph-legend"></div>
+          </section>
+
           <!-- Portfolio strip -->
           <section class="panel portfolio-bar">
             <div class="panel-head">
@@ -1142,6 +1195,11 @@
         </div>
 
         <div id="clusters-view" class="page-view">
+          <section class="panel">
+            <div class="panel-head"><h2>Connectivity Graph <span class="dim">(shared identifiers)</span></h2></div>
+            <canvas id="clusters-graph-canvas" class="connectivity-canvas" width="900" height="320"></canvas>
+            <div id="clusters-graph-legend" class="graph-legend"></div>
+          </section>
           <section class="panel">
             <div class="panel-head"><h2>Fraud-Ring Clusters</h2></div>
             <div id="clusters-content"><p class="body-text">Loading…</p></div>
@@ -1555,6 +1613,8 @@
   }
 
   function renderQueue(data) {
+    renderConnectivityGraph("queue-graph-canvas", "queue-graph-legend", data.fraud_ring);
+
     const items = buildQueueItems(data);
     if (!items.length) return;
 
@@ -1568,6 +1628,183 @@
     });
 
     renderDetail(items[0].detailKind, data);
+  }
+
+  // ── Connectivity graph — force-directed layout, pure canvas, no external library ────────
+  // Nodes = every application in the current fraud-ring case; edges = shared-identifier
+  // links (device/SIM/M-Pesa/etc.) from FraudRingGraph.edges(). Node color/size encodes the
+  // WORST severity ring that application belongs to (gray/small = not in any detected
+  // ring) — decorative but reconstructable: the same rings list already shown as flag
+  // cards below is exactly what colors these dots.
+
+  const GRAPH_NODE_COLOR = { high: "#ef4444", elevated: "#f5a524", watch: "#e3b23c", low: "#6f6858" };
+  const GRAPH_UNCLUSTERED_COLOR = "#6f6858";
+  const GRAPH_EDGE_COLOR = "rgba(255, 255, 255, 0.14)";
+  const GRAPH_SEVERITY_RANK = { high: 3, elevated: 2, watch: 1, low: 0 };
+
+  function hashSeed(str) {
+    let h = 0;
+    for (let i = 0; i < str.length; i++) h = (Math.imul(31, h) + str.charCodeAt(i)) | 0;
+    return h || 1;
+  }
+
+  function seededRandom(seed) {
+    let s = seed >>> 0;
+    return function () {
+      s = (s + 0x6d2b79f5) >>> 0;
+      let t = s;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  function computeForceLayout(nodeIds, edges, width, height) {
+    const rng = seededRandom(hashSeed(nodeIds.join(",")));
+    const positions = {};
+    nodeIds.forEach((id) => {
+      positions[id] = {
+        x: width / 2 + (rng() - 0.5) * width * 0.8,
+        y: height / 2 + (rng() - 0.5) * height * 0.8,
+      };
+    });
+    if (nodeIds.length < 2) return positions;
+
+    const k = Math.sqrt((width * height) / nodeIds.length) * 0.9;
+    const iterations = 200;
+    const pad = 16;
+
+    for (let iter = 0; iter < iterations; iter++) {
+      const disp = {};
+      nodeIds.forEach((id) => (disp[id] = { x: 0, y: 0 }));
+
+      for (let i = 0; i < nodeIds.length; i++) {
+        for (let j = i + 1; j < nodeIds.length; j++) {
+          const a = nodeIds[i];
+          const b = nodeIds[j];
+          const dx = positions[a].x - positions[b].x;
+          const dy = positions[a].y - positions[b].y;
+          const dist = Math.sqrt(dx * dx + dy * dy) || 0.01;
+          const force = (k * k) / dist;
+          const fx = (dx / dist) * force;
+          const fy = (dy / dist) * force;
+          disp[a].x += fx;
+          disp[a].y += fy;
+          disp[b].x -= fx;
+          disp[b].y -= fy;
+        }
+      }
+
+      edges.forEach(([a, b]) => {
+        if (!positions[a] || !positions[b]) return;
+        const dx = positions[a].x - positions[b].x;
+        const dy = positions[a].y - positions[b].y;
+        const dist = Math.sqrt(dx * dx + dy * dy) || 0.01;
+        const force = (dist * dist) / k;
+        const fx = (dx / dist) * force;
+        const fy = (dy / dist) * force;
+        disp[a].x -= fx;
+        disp[a].y -= fy;
+        disp[b].x += fx;
+        disp[b].y += fy;
+      });
+
+      const temp = k * (1 - iter / iterations) * 0.5;
+      nodeIds.forEach((id) => {
+        const d = disp[id];
+        const dlen = Math.sqrt(d.x * d.x + d.y * d.y) || 0.01;
+        const limited = Math.min(dlen, temp);
+        const p = positions[id];
+        p.x += (d.x / dlen) * limited + (width / 2 - p.x) * 0.002;
+        p.y += (d.y / dlen) * limited + (height / 2 - p.y) * 0.002;
+        p.x = Math.max(pad, Math.min(width - pad, p.x));
+        p.y = Math.max(pad, Math.min(height - pad, p.y));
+      });
+    }
+    return positions;
+  }
+
+  function worstSeverityByNode(rings) {
+    const map = {};
+    (rings || []).forEach((ring) => {
+      ring.member_application_ids.forEach((id) => {
+        if (!map[id] || GRAPH_SEVERITY_RANK[ring.severity] > GRAPH_SEVERITY_RANK[map[id]]) {
+          map[id] = ring.severity;
+        }
+      });
+    });
+    return map;
+  }
+
+  function renderConnectivityGraph(canvasId, legendId, fraudRing) {
+    const canvas = document.getElementById(canvasId);
+    if (!canvas) return;
+    const ctx = canvas.getContext && canvas.getContext("2d");
+    if (!ctx) return;
+
+    const nodeIds = (fraudRing && fraudRing.nodes) || [];
+    const edges = (fraudRing && fraudRing.edges) || [];
+    const width = canvas.width;
+    const height = canvas.height;
+    ctx.clearRect(0, 0, width, height);
+
+    if (!nodeIds.length) {
+      ctx.fillStyle = GRAPH_UNCLUSTERED_COLOR;
+      ctx.font = "13px sans-serif";
+      ctx.fillText("No applications to visualize in the current case.", 14, height / 2);
+      const legend = document.getElementById(legendId);
+      if (legend) legend.innerHTML = "";
+      return;
+    }
+
+    const severityByNode = worstSeverityByNode(fraudRing.rings);
+    const positions = computeForceLayout(nodeIds, edges, width, height);
+
+    ctx.strokeStyle = GRAPH_EDGE_COLOR;
+    ctx.lineWidth = 1;
+    edges.forEach(([a, b]) => {
+      if (!positions[a] || !positions[b]) return;
+      ctx.beginPath();
+      ctx.moveTo(positions[a].x, positions[a].y);
+      ctx.lineTo(positions[b].x, positions[b].y);
+      ctx.stroke();
+    });
+
+    nodeIds.forEach((id) => {
+      const p = positions[id];
+      if (!p) return;
+      const sev = severityByNode[id];
+      const color = sev ? GRAPH_NODE_COLOR[sev] : GRAPH_UNCLUSTERED_COLOR;
+      const radius = sev ? 6 : 3.5;
+
+      ctx.beginPath();
+      ctx.fillStyle = color;
+      ctx.globalAlpha = 0.16;
+      ctx.arc(p.x, p.y, radius * 2.6, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.globalAlpha = 1;
+      ctx.beginPath();
+      ctx.fillStyle = color;
+      ctx.arc(p.x, p.y, radius, 0, Math.PI * 2);
+      ctx.fill();
+    });
+
+    const legend = document.getElementById(legendId);
+    if (legend) {
+      const items = [
+        ["high", "In a HIGH-severity ring"],
+        ["elevated", "In an ELEVATED ring"],
+        ["watch", "In a WATCH ring"],
+        [null, "Not in any detected ring"],
+      ];
+      legend.innerHTML = items
+        .map(
+          ([sev, label]) =>
+            `<span class="legend-item"><span class="legend-dot" style="background:${sev ? GRAPH_NODE_COLOR[sev] : GRAPH_UNCLUSTERED_COLOR}"></span>${label}</span>`
+        )
+        .join("");
+    }
   }
 
   function renderPortfolio(data) {
@@ -1591,6 +1828,8 @@
   // three pages read as one system, not three different UI languages.
 
   function renderClustersPage(data) {
+    renderConnectivityGraph("clusters-graph-canvas", "clusters-graph-legend", data.fraud_ring);
+
     const container = document.getElementById("clusters-content");
     const rings = data.fraud_ring.rings;
     if (!rings.length) {
