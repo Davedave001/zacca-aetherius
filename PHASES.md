@@ -171,9 +171,18 @@ just tracks status, same as every other Build Phase here.*
   three analytics tools had no confidence value computed at all; added a
   `confidenceBadge()` three-band (high/medium/low) UI treatment using the same tone
   colours severity flags already use, in every Informal Commerce Signal section
-  header. [ ] human-in-the-loop panel, [ ] one-click evidence export, [ ] workflow
-  notifications (needs a real webhook target to build honestly) — not started; see
-  the plan doc.
+  header. [x] human-in-the-loop panel + one-click evidence export, built together —
+  `console_data.py`'s `record_underwriter_decision()`/`get_underwriter_decision()`
+  persist to their own file, deliberately never folded into the case-book file the
+  evidence lives in; `build_evidence_decision_graph()` snapshots the case's current
+  evidence into a fresh `DecisionGraph` and adds the recorded decision as its own
+  node `caused_by` every evidence node present (PROV-O's `wasInformedBy`, applied
+  literally); `export_evidence_prov_o()` renders it with the existing
+  `audit.prov_export.to_prov_o()`. Three new routes (`POST/GET /v1/console/decision`,
+  `GET /v1/console/evidence/export` — a real file download). UI: a second, sibling
+  `.panel` on the Contradictions tab — genuinely separate in the DOM, not just styled
+  differently. [ ] workflow notifications (needs a real webhook target to build
+  honestly) — not started; see the plan doc for the full trace.
 
 ---
 

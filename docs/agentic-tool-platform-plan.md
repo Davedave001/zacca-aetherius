@@ -503,11 +503,45 @@ Dependency-ordered; each item ships with its own test suite before being trusted
     four sources at 100% confidence for the bundled example), a synthetic
     zero-confidence payload (renders the low/danger band), and the three raw badge
     thresholds (0.95/0.65/0.2/`null`) checked directly.
-  - [ ] **Human-in-the-loop panel** — a structurally separate "Underwriter decision"
-    field next to (never merged into) the evidence panels, per §5's own explicit
-    design principle. Not started.
-  - [ ] **One-click evidence export** — using the existing PROV-O trail
-    (`audit/decision_graph.py`). Not started.
+  - [x] **Human-in-the-loop panel + one-click evidence export** — built together,
+    since the decision panel's own "record" action is naturally what the export ties
+    back to (§5's `wasInformedBy` relation applied literally, not two disconnected
+    features). New `Aetherius/console_data.py` functions:
+    `record_underwriter_decision()`/`get_underwriter_decision()` persist to their own
+    file (`/data/underwriter_decision.json`), deliberately never folded into the
+    case-book file the evidence sections live in — structurally separate on disk, not
+    just on screen. `build_evidence_decision_graph()` snapshots the CURRENT case's
+    computed evidence (fraud_ring rings, cascade_risk over-exposed members,
+    contradiction flags, informal_commerce's three analytics results — only sections
+    that actually have something to show, so an empty case doesn't produce a graph
+    full of empty nodes) into a fresh `audit.decision_graph.DecisionGraph`, then adds
+    the recorded decision (if any) as its OWN node `caused_by` every evidence node
+    present at export time — PROV-O's `wasInformedBy` relation applied literally:
+    "this decision was informed by this evidence," never merged into it.
+    `export_evidence_prov_o()` renders that graph with the EXISTING
+    `audit.prov_export.to_prov_o()` (Build Phase 2, not a new export format invented
+    for this). Three new routes on `Aetherius/app.py`: `POST /v1/console/decision`,
+    `GET /v1/console/decision`, `GET /v1/console/evidence/export` (a real file
+    download via `Content-Disposition: attachment`, not a JSON response a browser
+    would just navigate to). UI: a second, sibling `.panel` on the Contradictions tab
+    (`Aetherius/web/index.html`) — a decision `<select>` (approve/decline/request-
+    more-info/escalate), a notes field, "Record decision", and "Export evidence
+    (PROV-O)" — genuinely a separate bordered box in the DOM, not a CSS-only visual
+    distinction, matching §5's explicit "never merged into" requirement at the
+    structural level, not just styling. Honest scope, stated plainly: this graph is
+    built freshly from already-computed section data at export/read time — it is NOT
+    wired into the wedges' own computation functions, so it cannot show the
+    intermediate reasoning steps a live `core.agent.Agent` run would record; a future
+    pass that threads a persistent `DecisionGraph` through every wedge computation
+    would supersede this, not just extend it. Verified directly (not assumed): the
+    full record → read-back → invalid-decision-rejected → evidence-graph → PROV-O
+    export chain against real `build_console_data()` output (confirms the causal
+    `caused_by` link lands on the decision node, and the exported JSON-LD's
+    `@graph` has the expected node count/kinds); the UI's record/export/status flow
+    verified with the same Node `vm` discipline as every other change this session.
+    `app.py`'s own edits verified by reading plus `ast.parse` only, the same stated
+    exception as 6f's CORS change, for the same reason (the file's own destructive
+    import-time side effects).
   - [ ] **Workflow-native notifications** (Slack/Teams/email deep-linking) — not
     started; genuinely needs a real webhook target to build against honestly, unlike
     the other three sub-items.

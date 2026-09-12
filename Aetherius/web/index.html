@@ -346,6 +346,13 @@
     border-radius: var(--radius);
     padding: var(--space-5);
   }
+  /* Build Phase 6g: the Underwriter Decision panel is a second, sibling .panel — kept
+     structurally separate (a distinct bordered box) from the evidence panel above it,
+     not merged into it — so it needs its own top margin since .page-view stacks its
+     children in normal block flow, not a flex/grid gap. */
+  .decision-panel {
+    margin-top: var(--space-4);
+  }
 
   .panel-head {
     display: flex;
@@ -1018,7 +1025,8 @@
   }
   .form-row input[type="text"],
   .form-row input[type="date"],
-  .form-row select {
+  .form-row select,
+  .form-row textarea {
     background: var(--surface-2);
     border: 1px solid var(--border-strong);
     border-radius: var(--radius-sm);
@@ -1027,11 +1035,15 @@
     font-size: 13px;
     font-family: inherit;
   }
+  .form-row textarea {
+    resize: vertical;
+  }
   .form-row.inline input[type="text"] {
     flex: 1;
   }
   .form-row input:focus,
-  .form-row select:focus {
+  .form-row select:focus,
+  .form-row textarea:focus {
     outline: 2px solid var(--accent);
     outline-offset: 1px;
   }
@@ -1339,6 +1351,33 @@
           <section class="panel">
             <div class="panel-head"><h2>Application-vs-Behaviour Contradictions</h2></div>
             <div id="contradictions-content"><p class="body-text">Loading…</p></div>
+          </section>
+
+          <section class="panel decision-panel">
+            <div class="panel-head"><h2>Underwriter Decision</h2></div>
+            <p class="body-text">Structurally separate from Zacca's evidence above — Zacca surfaces flags and signal; the decision below is yours to make and record.</p>
+            <div id="decision-current" class="admin-result"></div>
+            <form id="decision-form" class="admin-form">
+              <div class="form-row">
+                <label for="decision-select">Decision</label>
+                <select id="decision-select" required>
+                  <option value="" disabled selected>Select a decision…</option>
+                  <option value="approve">Approve</option>
+                  <option value="decline">Decline</option>
+                  <option value="request_more_info">Request more information</option>
+                  <option value="escalate">Escalate for review</option>
+                </select>
+              </div>
+              <div class="form-row">
+                <label for="decision-notes">Notes (optional)</label>
+                <textarea id="decision-notes" rows="3" placeholder="Reasoning, conditions, or context for the record…"></textarea>
+              </div>
+              <div class="form-row inline">
+                <button type="submit" class="btn-outline">Record decision</button>
+                <button type="button" id="export-evidence-btn" class="btn-outline">Export evidence (PROV-O)</button>
+              </div>
+            </form>
+            <div id="decision-status" class="admin-result"></div>
           </section>
         </div>
 
@@ -2561,6 +2600,72 @@
     }
   }
 
+  // ── Build Phase 6g: Underwriter Decision panel + one-click evidence export ───────
+
+  function renderDecisionCurrent(record) {
+    const el = document.getElementById("decision-current");
+    if (!el) return;
+    if (!record) {
+      el.textContent = "No decision recorded yet for this case.";
+      return;
+    }
+    const label = { approve: "Approved", decline: "Declined", request_more_info: "More information requested", escalate: "Escalated for review" }[record.decision] || record.decision;
+    el.textContent = `${label} on ${new Date(record.recorded_at).toLocaleString()}${record.notes ? ` — "${record.notes}"` : ""}`;
+  }
+
+  async function loadDecision() {
+    try {
+      const response = await fetch("/v1/console/decision");
+      if (!response.ok) throw new Error("HTTP " + response.status);
+      const data = await response.json();
+      renderDecisionCurrent(data.record);
+    } catch (err) {
+      console.warn("Underwriter decision unavailable:", err);
+    }
+  }
+
+  async function handleRecordDecision(e) {
+    e.preventDefault();
+    const statusEl = document.getElementById("decision-status");
+    const decision = document.getElementById("decision-select").value;
+    if (!decision) return;
+    const notes = document.getElementById("decision-notes").value.trim();
+
+    try {
+      const response = await fetch("/v1/console/decision", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ decision, notes }),
+      });
+      const data = await response.json();
+      if (!response.ok || data.status !== "ok") throw new Error(data.detail || "recording the decision failed");
+      statusEl.textContent = "Decision recorded.";
+      renderDecisionCurrent(data.record);
+    } catch (err) {
+      statusEl.textContent = `Error: ${err.message}`;
+    }
+  }
+
+  async function handleExportEvidence() {
+    const statusEl = document.getElementById("decision-status");
+    try {
+      const response = await fetch("/v1/console/evidence/export");
+      if (!response.ok) throw new Error("HTTP " + response.status);
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "zacca-evidence.json";
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+      statusEl.textContent = "Evidence exported.";
+    } catch (err) {
+      statusEl.textContent = `Export failed: ${err.message}`;
+    }
+  }
+
   // ── Admin: consent grant/lookup/revoke, ingestion status ─────────────────────────
 
   function collectGrantScope() {
@@ -2757,6 +2862,9 @@
   document.addEventListener("DOMContentLoaded", () => {
     renderIcons();
     loadConsoleData();
+    loadDecision();
+    document.getElementById("decision-form").addEventListener("submit", handleRecordDecision);
+    document.getElementById("export-evidence-btn").addEventListener("click", handleExportEvidence);
 
     // Sync the toggle's label/icon with whatever the early inline <script> (before
     // first paint) already applied from localStorage — the static markup always

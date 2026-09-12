@@ -29,6 +29,8 @@ import os
 from dataclasses import asdict, dataclass
 from typing import Any
 
+from zacca_dcs.audit.decision_graph import DecisionGraph
+from zacca_dcs.audit.prov_export import to_prov_o
 from zacca_dcs.governance.consent import require_consent
 from zacca_dcs.governance.consent_store import ConsentStore
 from zacca_dcs.governance.pii import redact
@@ -80,6 +82,11 @@ from zacca_dcs.wedges.fraud_ring.schema import Application, LinkageSignal
 
 _CASE_BOOK_PATH = "/data/console_case_book.json"
 _CONSENT_DB_PATH = "/data/consent_store.sqlite3"
+# Build Phase 6g — the human-in-the-loop decision, kept structurally separate from the
+# case book above: it is never merged into a section's own data, only ever read
+# alongside it (see build_evidence_decision_graph()).
+_DECISION_PATH = "/data/underwriter_decision.json"
+_ALLOWED_DECISIONS = ("approve", "decline", "request_more_info", "escalate")
 
 # All six sections double as the consent "data category" names checked against a
 # subject's granted scope — see save_case_book(). Kept in one place so a new section
@@ -940,3 +947,121 @@ def save_case_book(payload: dict[str, Any]) -> dict[str, Any]:
     # `if "<section>" in payload` branches below it are built from the same condition set.
     _save_stored_case_book(stored)
     return {"ingested": ingested}
+
+
+# ── Human-in-the-loop decision + evidence export (Build Phase 6g) ──────────────────────
+#
+# Plan §5's own design principle: "the human-in-the-loop boundary drawn on screen, not
+# just enforced in code — a structurally separate 'Zacca's evidence' panel next to
+# (never merged into) an explicit 'Underwriter decision' field." The functions below
+# are that field's persistence, kept in its own file (never folded into the case book
+# above) so an uploaded case's sections and the underwriter's decision about them can
+# never accidentally collide into one write.
+
+
+def record_underwriter_decision(*, decision: str, notes: str = "") -> dict[str, Any]:
+    """Persist the underwriter's decision for the CURRENT case — this console is
+    still one case at a time (see the module docstring), so this is one record, not
+    a per-case store; a real multi-case deployment would key this by case id, which
+    doesn't exist anywhere else in this codebase yet either.
+
+    `decision` is never a value Zacca computes — it is the console UI's decision
+    <select> only, and this function's only job is to store what a human chose. If
+    this function ever gained a code path that COMPUTED a decision instead of merely
+    recording one handed to it, that would be a CLEANROOM.md §3 defect.
+    """
+    if decision not in _ALLOWED_DECISIONS:
+        raise ValueError(f"decision must be one of {_ALLOWED_DECISIONS}, got {decision!r}")
+    record = {
+        "decision": decision,
+        "notes": notes,
+        "recorded_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+    }
+    os.makedirs(os.path.dirname(_DECISION_PATH), exist_ok=True)
+    with open(_DECISION_PATH, "w", encoding="utf-8") as f:
+        json.dump(record, f)
+    return record
+
+
+def get_underwriter_decision() -> dict[str, Any] | None:
+    """None if no decision has been recorded yet for the current case — a distinct,
+    displayable state ("not yet decided"), not an error."""
+    if not os.path.exists(_DECISION_PATH):
+        return None
+    try:
+        with open(_DECISION_PATH, "r", encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return None
+
+
+def build_evidence_decision_graph(data: dict[str, Any] | None = None) -> DecisionGraph:
+    """Snapshot the CURRENT case's computed evidence (`data`, defaulting to a fresh
+    `build_console_data()`) into a fresh `DecisionGraph` — one node per section that
+    actually has evidence to show, skipping sections with nothing flagged so an empty
+    case doesn't produce a graph full of empty nodes. If an underwriter decision has
+    been recorded, it becomes its OWN node, `caused_by` every evidence node present at
+    export time — PROV-O's `wasInformedBy` relation applied literally: "the decision
+    was informed by this evidence", not merged into it. Every payload passed to
+    `record_decision` already goes through `governance.pii.redact()` internally
+    (`DecisionGraph.record_decision`'s own unconditional discipline), the same as
+    every other decision-graph write in this codebase.
+
+    Honest scope, stated plainly: this graph is built freshly at export/read time from
+    already-computed section data — it is NOT wired into the wedges' own computation
+    functions (`_compute_fraud_ring` etc.), so it cannot show the intermediate
+    reasoning steps a live agent run's `core.agent.Agent` would record. What it CAN
+    show, correctly: exactly which sections had evidence, what that evidence was, and
+    what the underwriter decided given it — which is what `/v1/console/evidence/export`
+    hands a lender to attach to their own case file.
+    """
+    if data is None:
+        data = build_console_data()
+
+    graph = DecisionGraph()
+    evidence_node_ids: list[str] = []
+
+    fraud_ring = data.get("fraud_ring") or {}
+    if fraud_ring.get("rings"):
+        node = graph.record_decision(
+            "fraud_ring_evidence", {"n_rings": len(fraud_ring["rings"]), "rings": fraud_ring["rings"]}
+        )
+        evidence_node_ids.append(node.node_id)
+
+    cascade_risk = data.get("cascade_risk") or {}
+    if cascade_risk.get("over_exposed"):
+        node = graph.record_decision("cascade_risk_evidence", {"over_exposed": cascade_risk["over_exposed"]})
+        evidence_node_ids.append(node.node_id)
+
+    contradiction = data.get("contradiction") or {}
+    if contradiction.get("flags"):
+        node = graph.record_decision(
+            "contradiction_evidence",
+            {"application_id": contradiction.get("application_id"), "flags": contradiction["flags"]},
+        )
+        evidence_node_ids.append(node.node_id)
+
+    informal_commerce = data.get("informal_commerce")
+    if informal_commerce:
+        node = graph.record_decision(
+            "informal_commerce_evidence",
+            {
+                "velocity": informal_commerce.get("velocity"),
+                "inventory": informal_commerce.get("inventory"),
+                "concentration": informal_commerce.get("concentration"),
+            },
+        )
+        evidence_node_ids.append(node.node_id)
+
+    decision_record = get_underwriter_decision()
+    if decision_record is not None:
+        graph.record_decision("underwriter_decision", decision_record, caused_by=evidence_node_ids or None)
+
+    return graph
+
+
+def export_evidence_prov_o(data: dict[str, Any] | None = None) -> dict[str, Any]:
+    """The console's one-click evidence export (plan §5) — a W3C PROV-O JSON-LD
+    document (`audit.prov_export.to_prov_o`, Build Phase 2's existing exporter, not a
+    new format invented for this) a lender can attach to their own case file."""
+    return to_prov_o(build_evidence_decision_graph(data))

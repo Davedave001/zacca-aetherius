@@ -20,6 +20,9 @@ a separate server. There is no independently deployable "API-only" build — dep
 | `POST /v1/console/upload` | ingest a case file (the chat panel's paperclip button) — consent-checked, see "Uploading a real case" below |
 | `POST /v1/console/consent/grant` | grant/replace a subject's consent record — required before their first upload |
 | `POST /v1/console/portfolio/estimate-pd` | learned layer: estimate a segment's mean PD on demand (Admin tab's "Try a Segment" form) — segment-level only, no consent involved (not borrower data) |
+| `POST /v1/console/decision` | record the underwriter's decision for the current case (Build Phase 6g) — structurally separate from every case-book section above, stored in its own file |
+| `GET /v1/console/decision` | the current case's last recorded decision, `null` if none yet |
+| `GET /v1/console/evidence/export` | one-click PROV-O evidence export (Build Phase 6g) — the case's current evidence plus the underwriter's decision (if any), causally linked; downloads as `zacca-evidence.json` |
 | `GET /widget/zacca-widget.js` | the embeddable evidence widget (Build Phase 6f) — a lender drops `<script src=".../widget/zacca-widget.js" data-target="...">` into their own LOS page; it calls `GET /v1/console/data` from there, which is why that route now has CORS enabled (`ZACCA_WIDGET_ALLOWED_ORIGINS`, see `.env.example`) |
 | `/gradio` | the full original Gradio tab interface (chat, telemetry, chess, creative suite, memory explorer, control panel, CDDA, etc.) — unchanged, just no longer the default landing page |
 | `/substrate/*` | the Substrate bridge endpoints (heartbeat/memory/register/think/status), gated by `SUBSTRATE_SECRET` |

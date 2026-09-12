@@ -269,6 +269,58 @@ async def _console_upload(request: Request):
         return JSONResponse({"status": "error", "detail": str(e)}, status_code=500)
 
 
+# ── Build Phase 6g: human-in-the-loop decision + one-click evidence export ─────────────
+# Structurally separate from the case-book sections above (plan §5's own explicit
+# design principle) — an underwriter's decision is never written into, or read from,
+# the same file as an uploaded case's evidence.
+
+
+@api_app.post("/v1/console/decision")
+async def _console_record_decision(request: Request):
+    """Record the underwriter's decision for the current case. `decision` must be one
+    of console_data.py's own allowed values — this endpoint stores what a human chose,
+    it never computes one itself."""
+    try:
+        from console_data import record_underwriter_decision
+
+        payload = await request.json()
+        record = record_underwriter_decision(decision=payload.get("decision", ""), notes=payload.get("notes", ""))
+        return {"status": "ok", "record": record}
+    except ValueError as e:
+        return JSONResponse({"status": "error", "detail": str(e)}, status_code=400)
+    except Exception as e:
+        return JSONResponse({"status": "error", "detail": str(e)}, status_code=500)
+
+
+@api_app.get("/v1/console/decision")
+async def _console_get_decision():
+    """None (not an error) when no decision has been recorded yet for the current case."""
+    try:
+        from console_data import get_underwriter_decision
+
+        return {"record": get_underwriter_decision()}
+    except Exception as e:
+        return JSONResponse({"status": "error", "detail": str(e)}, status_code=500)
+
+
+@api_app.get("/v1/console/evidence/export")
+async def _console_export_evidence():
+    """One-click evidence export (plan §5) — a W3C PROV-O JSON-LD document of the
+    current case's evidence plus the underwriter's own decision (if recorded),
+    causally linked to it. A real file download, not just a JSON response a browser
+    would otherwise navigate to inline."""
+    try:
+        from console_data import export_evidence_prov_o
+
+        prov_document = export_evidence_prov_o()
+        return JSONResponse(
+            prov_document,
+            headers={"Content-Disposition": 'attachment; filename="zacca-evidence.json"'},
+        )
+    except Exception as e:
+        return JSONResponse({"status": "error", "detail": str(e)}, status_code=500)
+
+
 @api_app.post("/v1/console/consent/grant")
 async def _console_consent_grant(request: Request):
     """Grant (or replace) consent for a subject to have their data ingested via
