@@ -109,7 +109,9 @@ just tracks status, same as every other Build Phase here.*
   (`retrieval/connectors/informal_sources/whatsapp_export.py`, 15 tests, not yet wired
   into the console — see the plan doc), [x] invoice extractor
   (`retrieval/connectors/informal_sources/invoice_extractor.py`, 13 tests, also not yet
-  wired — see the plan doc), [ ] handwritten ledger, [ ] chama ledger
+  wired — see the plan doc), [x] handwritten ledger
+  (`retrieval/connectors/informal_sources/handwritten_ledger.py`, 17 tests, also not yet
+  wired — see the plan doc), [ ] chama ledger
 - [ ] 6d. Remaining Informal Commerce Signal tools (sales velocity, stock movement, repeat-customer/concentration, turnover extraction, chama contribution consistency)
 - [ ] 6e. External tool packaging (MCP server, then OpenAI-style function-calling adapter)
 - [ ] 6f. Embeddable widget packaging

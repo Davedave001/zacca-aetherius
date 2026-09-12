@@ -236,7 +236,23 @@ Dependency-ordered; each item ships with its own test suite before being trusted
     genuinely varies more than a chat export's rigid format. Same PII discipline as
     every connector here (`vendor_name`/`bill_to_name` trigger the field-name
     heuristic; descriptions go through content-scan). 13 new tests, full suite at 259.
-  - [ ] Handwritten ledger
+  - [x] **Handwritten ledger** (`retrieval/connectors/informal_sources/handwritten_ledger.py`)
+    — the least structured of the three sources built so far: no labels the way an
+    invoice has, no rigid line grammar the way a WhatsApp export has. Supports the one
+    convention observed across real trader notebooks — `<date> <description> <amount>`
+    per line — and leaves anything else unstructured rather than guessing. Dates are
+    written without a year in practice, so the caller supplies `ledger_year` explicitly;
+    this module never assumes "this year" from wall-clock time for data that could cover
+    any past period. Income/expense direction is classified transparently: an explicit
+    leading `-` always wins over a keyword, a keyword wins over nothing, and an amount
+    with neither is `"unclassified"` rather than guessed at — verified directly with a
+    dedicated test that a `-`-marked "sold... returned" line is NOT misclassified as
+    income despite the income keyword being present. Confidence is the same continuous
+    "fraction of lines structured" measure the invoice extractor uses. PII limitation
+    stated plainly: a bare personal name written inline ("Sold to Peter") has no
+    dedicated field the way `sender_name`/`vendor_name` do, so it isn't caught by
+    redaction — the same acknowledged content-scan gap `whatsapp_export.py`'s message
+    text already carries, not a new one. 17 new tests, full suite at 276.
   - [ ] Chama ledger
 - [ ] **6d. Remaining Informal Commerce Signal tools** (sales velocity, stock movement,
   repeat-customer/concentration, sales turnover extraction, chama contribution
