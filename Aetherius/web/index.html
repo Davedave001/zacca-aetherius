@@ -2099,34 +2099,51 @@
 
     const container = document.getElementById("clusters-content");
     const rings = data.fraud_ring.rings;
-    if (!rings.length) {
-      container.innerHTML = `<p class="body-text">No fraud-ring clusters detected in the current case.</p>`;
-      return;
-    }
-    container.innerHTML = rings
-      .map((ring) => {
-        const tone = severityTone(ring.severity).tone;
-        const fanout = ring.fanout_values.length
-          ? `<h3 class="section-label">Fan-out values</h3>
-             <ul class="context-list">${ring.fanout_values.map((v) => `<li><span class="icon sm" data-icon="folder"></span>${v}</li>`).join("")}</ul>`
-          : "";
-        return `
-          <article class="flag-card tone-${tone}">
-            <div class="flag-status"><span class="dot"></span>${ring.cluster_id} · ${ring.severity.toUpperCase()}</div>
-            <p class="flag-desc">${ring.distinct_applicants} distinct applicants · shared ${ring.shared_signals.join(", ")}</p>
-            <div class="badges">
-              <span class="badge badge-primary">score ${ring.severity_score}</span>
-              <span class="badge mono">density ${ring.density}</span>
-              <span class="badge mono">cohesion ${ring.algebraic_connectivity}</span>
-            </div>
-            <h3 class="section-label">Members (${ring.member_application_ids.length})</h3>
-            <ul class="context-list">
-              ${ring.member_application_ids.map((id) => `<li><span class="icon sm" data-icon="tag"></span>${id}</li>`).join("")}
-            </ul>
-            ${fanout}
-          </article>`;
-      })
-      .join("");
+    const agentExplained = data.fraud_ring.agent_explained_groups || [];
+
+    const ringsHtml = rings.length
+      ? rings
+          .map((ring) => {
+            const tone = severityTone(ring.severity).tone;
+            const fanout = ring.fanout_values.length
+              ? `<h3 class="section-label">Fan-out values</h3>
+                 <ul class="context-list">${ring.fanout_values.map((v) => `<li><span class="icon sm" data-icon="folder"></span>${v}</li>`).join("")}</ul>`
+              : "";
+            return `
+              <article class="flag-card tone-${tone}">
+                <div class="flag-status"><span class="dot"></span>${ring.cluster_id} · ${ring.severity.toUpperCase()}</div>
+                <p class="flag-desc">${ring.distinct_applicants} distinct applicants · shared ${ring.shared_signals.join(", ")}</p>
+                <div class="badges">
+                  <span class="badge badge-primary">score ${ring.severity_score}</span>
+                  <span class="badge mono">density ${ring.density}</span>
+                  <span class="badge mono">cohesion ${ring.algebraic_connectivity}</span>
+                </div>
+                <h3 class="section-label">Members (${ring.member_application_ids.length})</h3>
+                <ul class="context-list">
+                  ${ring.member_application_ids.map((id) => `<li><span class="icon sm" data-icon="tag"></span>${id}</li>`).join("")}
+                </ul>
+                ${fanout}
+              </article>`;
+          })
+          .join("")
+      : `<p class="body-text">No fraud-ring clusters detected in the current case.</p>`;
+
+    const agentExplainedHtml = agentExplained.length
+      ? `
+        <h3 class="section-label">Excluded as known-agent infrastructure <span class="badge mono">${agentExplained.length}</span></h3>
+        <p class="body-text">Shared identifiers below came entirely from a known, authorized agent (e.g. a bookkeeping bot) reusing its own device/reference id across its real, distinct clients — expected behaviour, not a fraud signal, so these never became graph edges.</p>
+        ${agentExplained
+          .map(
+            (g) => `
+              <article class="flag-card tone-success">
+                <div class="flag-status"><span class="dot"></span>${g.signal_type}:${g.value_hash}</div>
+                <p class="flag-desc">${g.application_ids.length} application(s): ${g.application_ids.join(", ")}</p>
+              </article>`
+          )
+          .join("")}`
+      : "";
+
+    container.innerHTML = ringsHtml + agentExplainedHtml;
     renderIcons(container);
   }
 

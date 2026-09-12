@@ -92,7 +92,19 @@ just tracks status, same as every other Build Phase here.*
   a lender hand-entering them; recovers the bundled example's exact hand-authored
   fixture from raw observations as a cross-check. Wired into `console_data.py`
   (`contradiction.seasonality_observations`) and the Contradictions tab.
-- [ ] 6b. Provenance / "known agent" field on ingested evidence
+- [x] **6b. Provenance / "known agent" field** (`src/zacca_dcs/wedges/fraud_ring/schema.py`'s
+  `LinkageSignal.source`/`agent_id`) — closes the exact gap Spreedly's "good bots"
+  framing surfaced: a legitimate bookkeeping bot/aggregator naturally reuses its own
+  device/reference id across every real, distinct client it serves, which otherwise
+  reads identically to a coordinated fan-out ring. `FraudRingGraph.ingest()` excludes a
+  shared-identifier group from graph-building entirely only when EVERY signal in it
+  declares `source="authorized_agent"` — a mixed group (some agent-sourced, some not)
+  is NOT excused, since that mismatch is exactly the ambiguity worth flagging for
+  review. Excluded groups are kept, not dropped (`agent_explained_groups()`), so a
+  reviewer can see what was filtered and why — same transparency discipline as every
+  other wedge. `source` defaults to `"unknown"`, so every existing caller and test is
+  unaffected. Wired into `console_data.py` (`fraud_ring.agent_explained_groups` in the
+  API response) and the Clusters tab. 6 new tests, full suite at 231.
 - [ ] 6c. Informal-source connectors (WhatsApp export, invoice, handwritten ledger, chama ledger)
 - [ ] 6d. Remaining Informal Commerce Signal tools (sales velocity, stock movement, repeat-customer/concentration, turnover extraction, chama contribution consistency)
 - [ ] 6e. External tool packaging (MCP server, then OpenAI-style function-calling adapter)

@@ -141,6 +141,7 @@ class FraudRingGraph:
         self._app_ids: set[str] = set()
         self._app_applicant: dict[str, str] = {}                 # application_id -> applicant identity
         self._groups: dict[tuple[str, str], list[str]] = {}      # (signal_type, value) -> [application_id]
+        self._agent_explained_groups: dict[tuple[str, str], list[str]] = {}
         self._adj: dict[str, set[str]] = {}
         self._shared: dict[tuple[str, str], set[str]] = defaultdict(set)  # edge -> {signal_type,...}
 
@@ -150,6 +151,15 @@ class FraudRingGraph:
         Grouping by (signal_type, value_hash) links every application in a group — that's how
         a shared device/SIM/M-Pesa ref becomes an edge, and how a ring becomes a cluster. The
         group itself is retained so single-value fan-outs can be flagged with their cause.
+
+        A group whose EVERY signal declares `source="authorized_agent"` is excluded from
+        graph-building entirely — the same "known benign pattern" floor `_ring_severity`
+        already applies to one applicant reapplying from their own device, extended to a
+        known bookkeeping bot/aggregator reusing its own device or reference id across
+        every real, distinct client it serves. A MIXED group (some agent-sourced signals,
+        some not) is NOT excluded: that mismatch is exactly the kind of ambiguity worth
+        flagging for review, not silently excusing. Excluded groups are kept, not dropped
+        — see `agent_explained_groups()` — so a reviewer can see what was filtered and why.
         """
         self._app_ids = {a.application_id for a in applications}
         self._app_applicant = {a.application_id: a.applicant_pseudo_id for a in applications}
@@ -157,9 +167,17 @@ class FraudRingGraph:
         self._shared = defaultdict(set)
 
         groups: dict[tuple[str, str], list[str]] = defaultdict(list)
+        group_sources: dict[tuple[str, str], set[str]] = defaultdict(set)
         for s in signals:
-            groups[(s.signal_type, s.value_hash)].append(s.application_id)
-        self._groups = {k: sorted(set(v)) for k, v in groups.items()}
+            key = (s.signal_type, s.value_hash)
+            groups[key].append(s.application_id)
+            group_sources[key].add(s.source)
+        all_groups = {k: sorted(set(v)) for k, v in groups.items()}
+
+        self._agent_explained_groups = {
+            k: v for k, v in all_groups.items() if group_sources[k] == {"authorized_agent"}
+        }
+        self._groups = {k: v for k, v in all_groups.items() if k not in self._agent_explained_groups}
 
         for (signal_type, _value), members in self._groups.items():
             for i in range(len(members)):
@@ -168,6 +186,12 @@ class FraudRingGraph:
                     self._adj.setdefault(a, set()).add(b)
                     self._adj.setdefault(b, set()).add(a)
                     self._shared[_key(a, b)].add(signal_type)
+
+    def agent_explained_groups(self) -> dict[tuple[str, str], list[str]]:
+        """Shared-identifier groups excluded from ring/fan-out consideration because every
+        signal in the group came from a known, authorized agent — transparency for a
+        reviewer, not a silent filter. Keys are (signal_type, value_hash)."""
+        return dict(self._agent_explained_groups)
 
     def edges(self) -> list[tuple[str, str]]:
         """Deduplicated undirected edge list — also what the engine graph view is built from."""

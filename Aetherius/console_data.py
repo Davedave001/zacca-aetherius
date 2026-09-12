@@ -207,6 +207,14 @@ def _compute_fraud_ring(apps: list[Application], signals: list[LinkageSignal]) -
         # subset; this is the full picture they were flagged out of.
         "nodes": [a.application_id for a in apps],
         "edges": [list(e) for e in graph.edges()],
+        # Build Phase 6b: shared-identifier groups excluded from the graph above because
+        # every signal in the group came from a known, authorized agent (e.g. a
+        # bookkeeping bot's own device id, expected to repeat across its real, distinct
+        # clients) — transparency for a reviewer, not a silent filter.
+        "agent_explained_groups": [
+            {"signal_type": stype, "value_hash": value, "application_ids": app_ids}
+            for (stype, value), app_ids in graph.agent_explained_groups().items()
+        ],
     }
 
 

@@ -81,6 +81,14 @@ the console simulates the single most fragile member's default automatically
 (`most_fragile()`); omit `macro` and the portfolio simulation runs on the raw, unadjusted
 `mean_pd`.
 
+`fraud_ring`'s `signals` entries accept two more optional fields, `source` and
+`agent_id` (Build Phase 6b — `docs/agentic-tool-platform-plan.md`): a signal declaring
+`"source": "authorized_agent"` marks it as coming from a known bookkeeping bot or
+aggregator rather than an unrelated device. A shared identifier is excluded from
+fraud-ring graph-building entirely only when *every* signal referencing it declares
+`authorized_agent` — a mix still gets flagged in full. Omit both fields and behaviour is
+identical to today (`source` defaults to `"unknown"`).
+
 `contradiction`'s `livelihood` is optional and, when present, takes over from a
 hand-authored `business_context` (both describe the same thing — the seasonal-tolerance
 context — `livelihood` is just the more complete way to state it, as several concurrent

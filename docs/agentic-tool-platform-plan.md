@@ -184,11 +184,22 @@ Dependency-ordered; each item ships with its own test suite before being trusted
   pairs) overrides whatever `business_context` was given; the Contradictions tab renders
   the full per-month ratio table when present. 10 new tests, all passing; full suite at
   225.
-- [ ] **6b. Provenance / "known agent" field** on ingested evidence — human vs.
-  authorized-agent vs. unverified-automated source, feeding `confidence` and the
-  PROV-O trail. Small, additive, zero boundary risk. Closes the real gap Spreedly's
-  "good bots" framing surfaced: automated MSME data submission (bookkeeping bots,
-  aggregators) shouldn't trip the same fan-out alarm a real fraud ring does.
+- [x] **6b. Provenance / "known agent" field** (`wedges/fraud_ring/schema.py`'s
+  `LinkageSignal.source`/`agent_id`) — closes the real gap Spreedly's "good bots"
+  framing surfaced: a legitimate bookkeeping bot/aggregator naturally reuses its own
+  device/reference id across every real, distinct client it serves, which otherwise
+  reads identically to a coordinated fan-out ring. `FraudRingGraph.ingest()` now
+  excludes a shared-identifier group from graph-building entirely only when EVERY
+  signal in it declares `source="authorized_agent"`; a mixed group is still flagged in
+  full, since that mismatch is itself worth a human's attention. Excluded groups are
+  retained (`agent_explained_groups()`), not dropped, for reviewer transparency.
+  `source` defaults to `"unknown"`, so every existing caller/test is unaffected — 6 new
+  tests, full suite at 231. **Deferred, stated plainly rather than silently skipped**:
+  feeding this into the trained `confidence/` layer and the PROV-O decision-graph
+  export is not built — the wedges aren't currently invoked through the
+  `ReadOnlyConnector`/decision-graph path in `console_data.py` at all, so wiring that in
+  is a bigger, separate change than "small and additive" called for here. Wired into
+  `console_data.py` (`fraud_ring.agent_explained_groups`) and the Clusters tab today.
 - [ ] **6c. Informal-source connectors** (§3a) — staged individually, likely
   WhatsApp-export first (highest MSME prevalence in the field study), then invoice,
   handwritten ledger, chama ledger.
