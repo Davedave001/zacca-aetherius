@@ -274,9 +274,26 @@ Dependency-ordered; each item ships with its own test suite before being trusted
     invoice, handwritten ledger, chama ledger) are built and tested; none are yet wired
     into `console_data.py`/the console UI, stated plainly throughout this section — that
     lands with 6d's analytics tools.
-- [ ] **6d. Remaining Informal Commerce Signal tools** (sales velocity, stock movement,
-  repeat-customer/concentration, sales turnover extraction, chama contribution
-  consistency) — depend on 6c's parsed data being available.
+- [~] **6d. Remaining Informal Commerce Signal tools** — analytics built and tested;
+  console/UI wiring not yet done (see the honest gap noted below).
+  - [x] **`src/zacca_dcs/informal_commerce/`** (new top-level package, parallel to
+    `portfolio_risk/`/`output_forecast/`) — `velocity.py` (sales cadence + revenue,
+    `as_of` always explicit, never wall-clock), `inventory.py` (restock cadence + a
+    sales-to-restock-spend ratio explicitly labelled a PROXY for turnover, since a
+    textbook inventory-turnover ratio needs a valuation these sources don't provide —
+    stated plainly rather than overreaching), `concentration.py` (repeat-customer rate
+    + Herfindahl-Hirschman revenue concentration — a standard formula, verified against
+    hand-computed values, not an invented metric). Chama contribution consistency was
+    already built directly inside `chama_ledger.py` (6c); the seasonality detector was
+    6a. Every module is source-agnostic by design — plain `(date, amount)` or
+    `(customer_id, amount)` pairs in, so the same function works whether the pairs came
+    from a WhatsApp export, a handwritten ledger, or an invoice. 18 new tests, full
+    suite at 311.
+  - [ ] **Wiring into `console_data.py`/the console UI** — deliberately not done in
+    this pass. Connecting four connectors' output through three analytics tools into a
+    demonstrable case-book section and UI panel is a larger integration task than the
+    tools themselves — stated as its own remaining step, not silently folded into "6d
+    is done."
 - [ ] **6e. External tool packaging** (§4) — MCP server first (matches this session's
   own ecosystem), then an OpenAI-style function-calling adapter.
 - [ ] **6f. Embeddable widget packaging** (§5.2) — depends on 6e's API surface being
