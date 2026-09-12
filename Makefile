@@ -2,8 +2,8 @@
 
 .PHONY: install test lint typecheck fmt check clean
 
-install:          ## editable install with dev extras
-	pip install -e ".[dev]"
+install:          ## editable install with dev extras (+ mcp, so its tests run instead of skip)
+	pip install -e ".[dev,mcp]"
 
 test:             ## run the test suite (every component must ship one — CLEANROOM.md §2)
 	pytest -q
