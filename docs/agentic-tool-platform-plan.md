@@ -220,7 +220,22 @@ Dependency-ordered; each item ships with its own test suite before being trusted
     a bare parsed-message dump isn't the finished, demonstrable feature this codebase's
     own UI-wiring convention calls for — that lands once a 6d tool (sales velocity,
     turnover) actually consumes this connector's output.
-  - [ ] Invoice extractor
+  - [x] **Invoice extractor** (`retrieval/connectors/informal_sources/invoice_extractor.py`)
+    — structures header fields (invoice number/date/vendor/bill-to via labeled-line
+    matching, careful to require a specific token like "no./#/number" so "Invoice
+    Date:" is never mistaken for the invoice_number field) plus line items
+    (description + trailing amount) and a subtotal/tax/total summary block. Exposes a
+    `total_matches_line_items` reconciliation signal — true/false/`None` when there's
+    nothing to reconcile against — as a number for a reviewer to interpret, never
+    itself a fraud flag. Honest scope: handles the common linear invoice shape (one
+    line item per line); a genuine multi-column Qty/Unit-Price/Total table degrades
+    gracefully (those numbers fold into the description) rather than failing outright
+    — verified directly that the final per-line total is still captured correctly even
+    then. Confidence is a continuous "fraction of lines structured" measure, unlike
+    the WhatsApp connector's binary found/not-found, since invoice structure quality
+    genuinely varies more than a chat export's rigid format. Same PII discipline as
+    every connector here (`vendor_name`/`bill_to_name` trigger the field-name
+    heuristic; descriptions go through content-scan). 13 new tests, full suite at 259.
   - [ ] Handwritten ledger
   - [ ] Chama ledger
 - [ ] **6d. Remaining Informal Commerce Signal tools** (sales velocity, stock movement,

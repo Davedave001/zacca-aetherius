@@ -107,7 +107,9 @@ just tracks status, same as every other Build Phase here.*
   API response) and the Clusters tab. 6 new tests, full suite at 231.
 - [~] 6c. Informal-source connectors — [x] WhatsApp export
   (`retrieval/connectors/informal_sources/whatsapp_export.py`, 15 tests, not yet wired
-  into the console — see the plan doc), [ ] invoice, [ ] handwritten ledger, [ ] chama ledger
+  into the console — see the plan doc), [x] invoice extractor
+  (`retrieval/connectors/informal_sources/invoice_extractor.py`, 13 tests, also not yet
+  wired — see the plan doc), [ ] handwritten ledger, [ ] chama ledger
 - [ ] 6d. Remaining Informal Commerce Signal tools (sales velocity, stock movement, repeat-customer/concentration, turnover extraction, chama contribution consistency)
 - [ ] 6e. External tool packaging (MCP server, then OpenAI-style function-calling adapter)
 - [ ] 6f. Embeddable widget packaging
