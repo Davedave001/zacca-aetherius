@@ -122,7 +122,14 @@ just tracks status, same as every other Build Phase here.*
   not-uploaded-yet empty state), redacted throughout, added to consent scope. See the
   plan doc for the full trace, including a real day-first/month-first date bug caught
   by actually running the pipeline.
-- [ ] 6e. External tool packaging (MCP server, then OpenAI-style function-calling adapter)
+- [~] 6e. External tool packaging — [x] `Tool` wrappers for the 6d analytics
+  (`src/zacca_dcs/informal_commerce/tools.py`, 5 tests) and an MCP server
+  (`src/zacca_dcs/deployment/mcp/server.py`, new `mcp` extra, 6 tests) exposing all
+  four 6c connectors (consent-gated, same `ReadOnlyConnector.retrieve()` path) plus the
+  three analytics tools; caught and fixed a real bug where a bare `ConsentError` was
+  silently hidden by the MCP SDK's own crash-handling instead of reaching the calling
+  agent as an explained refusal. [ ] OpenAI-style function-calling adapter and the
+  wedge tools (fraud_ring/cascade_risk/contradiction) not yet added — see the plan doc.
 - [ ] 6f. Embeddable widget packaging
 - [ ] 6g. UI refinements (confidence visual language, human-in-the-loop panel, one-click export, workflow notifications)
 

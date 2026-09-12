@@ -320,8 +320,48 @@ Dependency-ordered; each item ships with its own test suite before being trusted
     other UI change this session. Consent: `informal_commerce` added to
     `_SECTION_NAMES` (so it's covered by the demo-consent seed and by
     `require_consent`) and to the Admin tab's consent-grant scope checkboxes.
-- [ ] **6e. External tool packaging** (§4) — MCP server first (matches this session's
-  own ecosystem), then an OpenAI-style function-calling adapter.
+- [~] **6e. External tool packaging** (§4) — MCP server first pass done; the
+  OpenAI-style function-calling adapter and the wedge tools (fraud_ring/cascade_risk/
+  contradiction) are the next additions, not yet built.
+  - [x] **Agent-callable `Tool` wrappers for the 6d analytics**
+    (`src/zacca_dcs/informal_commerce/tools.py`) — `velocity.py`/`inventory.py`/
+    `concentration.py` were plain functions with no `Tool`-shaped interface at all
+    (`core.tools.ToolRegistry`/an MCP server had no way to call them); `SalesVelocityTool`/
+    `RestockActivityTool`/`CustomerConcentrationTool` now wrap each with a JSON-safe
+    signature (ISO date strings, dict rows instead of tuples) and a hand-written
+    `parameters` JSON Schema, the same `Tool` protocol `aetherius/tools.py`'s
+    `SignatureTool`/`AnalogyTool`/`ContradictionTool` already use. Registered into a
+    real `ToolRegistry` and cross-checked against the underlying functions directly, not
+    just isinstance duck-typing. 5 new tests.
+  - [x] **MCP server** (`src/zacca_dcs/deployment/mcp/server.py`,
+    `create_server()`) — exposes seven tools: the four Build Phase 6c connectors
+    (`retrieve_whatsapp_export`/`retrieve_invoice_extraction`/
+    `retrieve_handwritten_ledger`/`retrieve_chama_ledger`, each still gated by the SAME
+    `ReadOnlyConnector.retrieve()` consent check every other caller uses — a
+    `subject_pseudo_id` argument is looked up in a `governance.consent_store.ConsentStore`,
+    the same store `Aetherius/console_data.py` already uses) and the three analytics
+    tools above (no consent needed — already-structured, non-PII rows). Scope stated
+    plainly: the existing wedge tools (fraud_ring/cascade_risk/contradiction) are
+    already agent-callable internally and are a natural next addition, not included in
+    this first pass — the same "stage it, don't silently expand" discipline 6c's four
+    connectors used. Uses the `mcp` package (pinned `mcp>=2.2,<3` — its own v1→v2
+    release renamed `FastMCP` to `MCPServer` with a breaking API change, verified
+    directly against the installed package rather than assumed from memory);
+    importable without the extra installed, same "optional dependency" discipline
+    `deployment/api/app.py` already uses for fastapi.
+    **A real bug caught by actually calling the server, not assumed correct**: a bare
+    `ConsentError` escaping a tool function becomes the MCP SDK's own
+    `UnexpectedToolError`, which by the SDK's own documented design hides the original
+    exception message from the calling agent entirely — directly defeating
+    `governance/consent.py`'s stated principle that "every refusal names its reason, so
+    the denial is explainable." Fixed by catching `ConsentError` in each connector
+    wrapper and re-raising as the SDK's own anticipated `ToolError(str(e))`, verified by
+    a dedicated test that asserts the raised type is `ToolError` and NOT
+    `UnexpectedToolError`, and that the original message text survives. 6 new tests
+    (skipped cleanly via `pytest.importorskip("mcp")` if the extra isn't installed) using
+    plain `asyncio.run()` rather than adding a `pytest-asyncio` dependency for a few
+    lines of async-calling need. Full suite at 322; `mcp` added as a new
+    `pip install -e ".[mcp]"` extra in `pyproject.toml`.
 - [ ] **6f. Embeddable widget packaging** (§5.2) — depends on 6e's API surface being
   stable.
 - [ ] **6g. UI refinements** (§5 design principles) — confidence visual language,

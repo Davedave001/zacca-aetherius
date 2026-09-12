@@ -24,6 +24,7 @@ llm-anthropic = ["anthropic>=0.34"]               # Phase 0 hosted provider
 retrieval = ["numpy>=1.26"]                       # Phase 1 embeddings
 api = ["fastapi>=0.110", "uvicorn>=0.29"]         # Phase 4 hosted mode
 cli = ["typer>=0.12"]                             # Phase 4 local-agent CLI
+mcp = ["mcp>=2.2,<3"]                             # Phase 6e agent-callable tool packaging (MCP server)
 audit = []                                        # Phase 2: add Hedera SDK when anchoring lands
 dev = ["pytest>=8.0", "pytest-cov>=4.1", "ruff>=0.4", "mypy>=1.9"]
 
