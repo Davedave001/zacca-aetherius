@@ -12,18 +12,18 @@ from zacca_dcs.output_forecast.schema import HerdProfile
 
 
 def _profile(**overrides) -> HerdProfile:
-    base = dict(
-        application_id="F1",
-        mature_female_count=10,
-        immature_female_count=0,
-        expectant_count=0,
-        avg_monthly_milk_yield_per_mature=0.0,
-        milk_price_per_litre=0.0,
-        annual_calving_rate=0.0,
-        annual_mortality_rate=0.0,
-        months_to_maturity=24,
-        gestation_months=9,
-    )
+    base = {
+        "application_id": "F1",
+        "mature_female_count": 10,
+        "immature_female_count": 0,
+        "expectant_count": 0,
+        "avg_monthly_milk_yield_per_mature": 0.0,
+        "milk_price_per_litre": 0.0,
+        "annual_calving_rate": 0.0,
+        "annual_mortality_rate": 0.0,
+        "months_to_maturity": 24,
+        "gestation_months": 9,
+    }
     base.update(overrides)
     return HerdProfile(**base)
 

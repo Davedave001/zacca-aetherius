@@ -32,7 +32,7 @@ from zacca_dcs.wedges.fraud_ring.schema import Application, LinkageSignal
 
 try:  # numpy powers the spectral cohesion; the wedge degrades gracefully without it
     import numpy as _np
-except Exception:  # pragma: no cover
+except ImportError:  # pragma: no cover
     _np = None
 
 

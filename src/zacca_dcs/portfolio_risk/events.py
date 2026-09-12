@@ -54,7 +54,7 @@ class EventShock(BaseModel):
     end_date: date
 
     @model_validator(mode="after")
-    def _end_not_before_start(self) -> "EventShock":
+    def _end_not_before_start(self) -> EventShock:
         if self.end_date < self.start_date:
             raise ValueError(f"end_date {self.end_date} is before start_date {self.start_date}")
         return self
@@ -68,9 +68,7 @@ def active_events(
             return False
         if sector is not None and e.sector is not None and e.sector != sector:
             return False
-        if region is not None and e.region is not None and e.region != region:
-            return False
-        return True
+        return not (region is not None and e.region is not None and e.region != region)
 
     return [e for e in events if matches(e)]
 
