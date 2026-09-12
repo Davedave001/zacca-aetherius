@@ -274,8 +274,8 @@ Dependency-ordered; each item ships with its own test suite before being trusted
     invoice, handwritten ledger, chama ledger) are built and tested; none are yet wired
     into `console_data.py`/the console UI, stated plainly throughout this section — that
     lands with 6d's analytics tools.
-- [~] **6d. Remaining Informal Commerce Signal tools** — analytics built and tested;
-  console/UI wiring not yet done (see the honest gap noted below).
+- [x] **6d. Remaining Informal Commerce Signal tools** — analytics built and tested;
+  console/UI wiring now complete too.
   - [x] **`src/zacca_dcs/informal_commerce/`** (new top-level package, parallel to
     `portfolio_risk/`/`output_forecast/`) — `velocity.py` (sales cadence + revenue,
     `as_of` always explicit, never wall-clock), `inventory.py` (restock cadence + a
@@ -289,11 +289,37 @@ Dependency-ordered; each item ships with its own test suite before being trusted
     `(customer_id, amount)` pairs in, so the same function works whether the pairs came
     from a WhatsApp export, a handwritten ledger, or an invoice. 18 new tests, full
     suite at 311.
-  - [ ] **Wiring into `console_data.py`/the console UI** — deliberately not done in
-    this pass. Connecting four connectors' output through three analytics tools into a
-    demonstrable case-book section and UI panel is a larger integration task than the
-    tools themselves — stated as its own remaining step, not silently folded into "6d
-    is done."
+  - [x] **Wiring into `console_data.py`/the console UI** — a new `informal_commerce`
+    case-book section (`Aetherius/console_data.py`) calls the four 6c connectors' own
+    module-level parse functions directly (the same "call the wedge logic in-process"
+    pattern every other section in that file already uses — none of them go through
+    `ReadOnlyConnector.retrieve()`'s consent/audit path either, per 6b's own note on why
+    that's a separate, larger change), classifies WhatsApp order/payment messages and a
+    handwritten ledger's income lines as sales, the ledger's expense lines and invoices'
+    stated totals as restock events, and WhatsApp senders as customers for
+    concentration — then feeds all three into the 6d analytics tools. A caller may
+    supply any subset of the four sources; the section is `None` (not a zeroed result)
+    when none are supplied, the same "not uploaded" vs. "uploaded but empty" distinction
+    `_compute_output_forecast` already draws. Every value shown is redacted
+    (`governance.pii.redact()`) before it leaves the compute function, including using
+    the redacted, deterministically-hashed sender/member token as the concentration
+    tool's own customer-id grouping key — real names never reach the console. A real bug
+    surfaced while building the bundled example: `whatsapp_export.py` parses dates
+    day-first (D/M/Y), and the first draft of the example text used month-first
+    (M/D/Y), which silently produced a negative `days_since_last_sale` — caught by
+    actually running the pipeline end to end and inspecting the output, not assumed
+    correct (CLEANROOM.md §2), then fixed by rewriting the example dates day-first.
+    New "Informal Commerce" tab in `Aetherius/web/index.html`, following the existing
+    Queue/Clusters/Cascades/Contradictions/Portfolio tab pattern exactly (topnav link,
+    sidebar button, `page-view`/`-content` div pair, `VIEW_ID_BY_TAB`/`TAB_LABELS`
+    entries, a new `informal` ledger-icon glyph) — shows records-provided status,
+    velocity/inventory/concentration metric tiles, and chama consistency rows when
+    present, plus an explicit "not uploaded yet" empty state. Verified with a Node `vm`
+    + DOM-stub render test (both the populated and empty-state paths) and again against
+    the real `build_console_data()` JSON output, the same discipline used for every
+    other UI change this session. Consent: `informal_commerce` added to
+    `_SECTION_NAMES` (so it's covered by the demo-consent seed and by
+    `require_consent`) and to the Admin tab's consent-grant scope checkboxes.
 - [ ] **6e. External tool packaging** (§4) — MCP server first (matches this session's
   own ecosystem), then an OpenAI-style function-calling adapter.
 - [ ] **6f. Embeddable widget packaging** (§5.2) — depends on 6e's API surface being

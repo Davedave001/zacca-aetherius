@@ -113,10 +113,15 @@ just tracks status, same as every other Build Phase here.*
   unlike the other three parser-only connectors, per the plan's own tool table). 293
   tests passing overall. None of the four are yet wired into `console_data.py`/the
   console UI — stated plainly in the plan doc; that lands with 6d's analytics tools.
-- [~] 6d. Remaining Informal Commerce Signal tools — [x] analytics built
+- [x] 6d. Remaining Informal Commerce Signal tools — [x] analytics built
   (`src/zacca_dcs/informal_commerce/`: velocity, inventory/restock proxy, concentration
-  — 18 tests, source-agnostic; chama consistency was already in 6c), [ ] wiring into
-  `console_data.py`/the console UI — see the plan doc's honest gap note
+  — 18 tests, source-agnostic; chama consistency was already in 6c), [x] wiring into
+  `console_data.py`/the console UI — a new `informal_commerce` case-book section calls
+  the 6c connectors' parse functions directly and feeds the 6d tools; new "Informal
+  Commerce" console tab (metric tiles + chama consistency rows + an explicit
+  not-uploaded-yet empty state), redacted throughout, added to consent scope. See the
+  plan doc for the full trace, including a real day-first/month-first date bug caught
+  by actually running the pipeline.
 - [ ] 6e. External tool packaging (MCP server, then OpenAI-style function-calling adapter)
 - [ ] 6f. Embeddable widget packaging
 - [ ] 6g. UI refinements (confidence visual language, human-in-the-loop panel, one-click export, workflow notifications)

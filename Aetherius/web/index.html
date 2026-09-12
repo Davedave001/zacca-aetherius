@@ -1083,6 +1083,7 @@
         ><span class="icon sm" data-icon="contradictions"></span>Contradictions</a
       >
       <a href="#" class="nav-item" data-tab="portfolio"><span class="icon sm" data-icon="portfolio"></span>Portfolio</a>
+      <a href="#" class="nav-item" data-tab="informal"><span class="icon sm" data-icon="informal"></span>Informal Commerce</a>
     </nav>
     <div class="topbar-right">
       <button class="icon-label-btn" id="theme-toggle" title="Switch to dark mode">
@@ -1102,6 +1103,7 @@
         <span class="icon" data-icon="contradictions"></span>Contradictions
       </button>
       <button class="side-item" data-tab="portfolio"><span class="icon" data-icon="portfolio"></span>Portfolio</button>
+      <button class="side-item" data-tab="informal"><span class="icon" data-icon="informal"></span>Informal Commerce</button>
       <button class="side-item" data-tab="admin"><span class="icon" data-icon="settings"></span>Admin</button>
     </aside>
 
@@ -1325,6 +1327,13 @@
           </section>
         </div>
 
+        <div id="informal-view" class="page-view">
+          <section class="panel">
+            <div class="panel-head"><h2>Informal Commerce Signal <span class="dim">(WhatsApp, invoices, ledgers, chama)</span></h2></div>
+            <div id="informal-content"><p class="body-text">Loading…</p></div>
+          </section>
+        </div>
+
         <div id="admin-view" class="page-view">
           <section class="panel">
             <div class="panel-head"><h2>Admin</h2></div>
@@ -1349,6 +1358,7 @@
                   <label><input type="checkbox" name="grant-scope" value="cascade_risk" checked /> cascade_risk</label>
                   <label><input type="checkbox" name="grant-scope" value="contradiction" checked /> contradiction</label>
                   <label><input type="checkbox" name="grant-scope" value="portfolio_risk" checked /> portfolio_risk</label>
+                  <label><input type="checkbox" name="grant-scope" value="informal_commerce" checked /> informal_commerce</label>
                 </div>
               </div>
               <div class="form-row">
@@ -1440,6 +1450,8 @@
     tag: '<path d="M3 3h8l10 10-8 8L3 11z"/><circle cx="7.5" cy="7.5" r="1.3" fill="currentColor" stroke="none"/>',
     moon: '<path d="M20 14.5A8.5 8.5 0 1 1 9.5 4a7 7 0 0 0 10.5 10.5z"/>',
     sun: '<circle cx="12" cy="12" r="4.2"/><path d="M12 2.5v2.4M12 19.1v2.4M4.9 4.9l1.7 1.7M17.4 17.4l1.7 1.7M2.5 12h2.4M19.1 12h2.4M4.9 19.1l1.7-1.7M17.4 6.6l1.7-1.7"/>',
+    informal:
+      '<path d="M6 3h9l3 3v15a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z"/><path d="M15 3v3h3"/><path d="M8 11h8M8 14h8M8 17h5"/>',
   };
 
   function renderIcons(root) {
@@ -1460,6 +1472,7 @@
     cascades: "Cascades",
     contradictions: "Contradictions",
     portfolio: "Portfolio",
+    informal: "Informal Commerce",
     admin: "Admin",
   };
 
@@ -1472,6 +1485,7 @@
     cascades: "cascades-view",
     contradictions: "contradictions-view",
     portfolio: "portfolio-view",
+    informal: "informal-view",
     admin: "admin-view",
   };
 
@@ -2406,6 +2420,91 @@
       </div>`;
   }
 
+  // A redacted token looks like "[REDACTED:field:8ec26d3a]" — governance.pii.redact()'s
+  // deterministic hash, never a real name. Shortened for display; the full token still
+  // stably identifies the same real sender/member across every render, since the hash
+  // is deterministic (verified in tests/phase1_retrieval/test_whatsapp_export.py etc.).
+  function prettyRedactedToken(token) {
+    const m = /\[REDACTED:field:([0-9a-f]+)\]/.exec(token || "");
+    return m ? `Contact ${m[1]}` : token;
+  }
+
+  function renderInformalCommercePage(data) {
+    const container = document.getElementById("informal-content");
+    const ic = data.informal_commerce;
+
+    if (!ic) {
+      container.innerHTML = `<p class="body-text">No informal-commerce records uploaded for this case yet — a WhatsApp export, invoices, a handwritten ledger, or a chama/SACCO ledger will populate sales velocity, stock movement, and customer-concentration signal here once supplied.</p>`;
+      return;
+    }
+
+    const v = ic.velocity;
+    const inv = ic.inventory;
+    const conc = ic.concentration;
+
+    const sourcesHtml = `
+      <h3 class="section-label">Records provided <span class="badge mono">as of ${ic.as_of}</span></h3>
+      <div class="context-list">
+        <div class="details-row"><div class="cell-label">WhatsApp export</div><div class="cell-value">${ic.sources_provided.whatsapp_export ? "provided" : "not provided"}</div></div>
+        <div class="details-row"><div class="cell-label">Invoices</div><div class="cell-value">${ic.sources_provided.invoice_count} provided</div></div>
+        <div class="details-row"><div class="cell-label">Handwritten ledger</div><div class="cell-value">${ic.sources_provided.handwritten_ledger ? "provided" : "not provided"}</div></div>
+        <div class="details-row"><div class="cell-label">Chama/SACCO ledger</div><div class="cell-value">${ic.sources_provided.chama_ledger ? "provided" : "not provided"}</div></div>
+      </div>`;
+
+    const velocityHtml = `
+      <h3 class="section-label">Sales velocity</h3>
+      <p class="body-text">Derived from income-classified WhatsApp/ledger transactions — feeds a livelihood activity's expected monthly contribution as evidence instead of a lender's hand-entered estimate.</p>
+      <div class="metrics-grid-4">
+        <div class="metric-tile"><div class="metric-label">Transactions</div><div class="metric-value">${v.transaction_count}</div></div>
+        <div class="metric-tile"><div class="metric-label">Revenue total</div><div class="metric-value">KES ${v.revenue_total.toLocaleString()}</div></div>
+        <div class="metric-tile"><div class="metric-label">Revenue / day</div><div class="metric-value">KES ${v.revenue_per_day.toLocaleString()}</div></div>
+        <div class="metric-tile"><div class="metric-label">Days since last sale</div><div class="metric-value">${v.days_since_last_sale === null ? "—" : v.days_since_last_sale}</div></div>
+      </div>`;
+
+    const inventoryHtml = `
+      <h3 class="section-label">Stock movement <span class="badge mono">proxy, not a turnover ratio</span></h3>
+      <p class="body-text">A textbook inventory-turnover ratio needs a stock valuation these records don't provide — this is a labelled sales-to-restock-spend proxy instead, never presented as the accounting ratio itself.</p>
+      <div class="metrics-grid-4">
+        <div class="metric-tile"><div class="metric-label">Restocks observed</div><div class="metric-value">${inv.restock_count}</div></div>
+        <div class="metric-tile"><div class="metric-label">Restock spend</div><div class="metric-value">KES ${inv.restock_spend_total.toLocaleString()}</div></div>
+        <div class="metric-tile"><div class="metric-label">Avg days between restocks</div><div class="metric-value">${inv.days_between_restocks === null ? "—" : inv.days_between_restocks}</div></div>
+        <div class="metric-tile"><div class="metric-label">Sales : restock-spend</div><div class="metric-value">${inv.sales_to_restock_ratio === null ? "—" : "×" + inv.sales_to_restock_ratio}</div></div>
+      </div>`;
+
+    const concentrationHtml = `
+      <h3 class="section-label">Customer concentration</h3>
+      <p class="body-text">A fragility signal, not a score — heavy reliance on one repeat customer is a real risk factor worth an underwriter's attention.</p>
+      <div class="metrics-grid-4">
+        <div class="metric-tile"><div class="metric-label">Distinct customers</div><div class="metric-value">${conc.distinct_customers}</div></div>
+        <div class="metric-tile"><div class="metric-label">Repeat-customer rate</div><div class="metric-value">${(conc.repeat_customer_rate * 100).toFixed(0)}%</div></div>
+        <div class="metric-tile"><div class="metric-label">Top customer share</div><div class="metric-value">${(conc.top_customer_share * 100).toFixed(0)}%</div></div>
+        <div class="metric-tile"><div class="metric-label">Herfindahl index</div><div class="metric-value">${conc.herfindahl_index.toFixed(2)}</div></div>
+      </div>`;
+
+    const chamaHtml = ic.chama
+      ? `
+      <h3 class="section-label">Chama/SACCO contribution consistency <span class="badge mono">${ic.chama.n_meetings} meeting(s)</span></h3>
+      <p class="body-text">The positive counterpart to the cascade-risk wedge's guarantor exposure — a member's own group-savings discipline, never a credit score.</p>
+      <div class="context-list">
+        ${ic.chama.member_consistency
+          .map(
+            (m) =>
+              `<div class="details-row"><div class="cell-label">${prettyRedactedToken(m.member_name)}</div><div class="cell-value">${m.meetings_attended}/${m.meetings_total} meetings · KES ${m.total_contributed.toLocaleString()} · ${(m.consistency_rate * 100).toFixed(0)}% consistent</div></div>`
+          )
+          .join("")}
+      </div>`
+      : "";
+
+    container.innerHTML = `
+      ${sourcesHtml}
+      ${velocityHtml}
+      ${inventoryHtml}
+      ${concentrationHtml}
+      ${chamaHtml}
+      <p class="body-text">Every figure above is a descriptive statistic read directly from the records supplied — never a credit score, a PD, or an approve/deny signal.</p>`;
+    renderIcons(container);
+  }
+
   async function loadConsoleData() {
     try {
       const response = await fetch("/v1/console/data");
@@ -2417,6 +2516,7 @@
       renderCascadesPage(data);
       renderContradictionsPage(data);
       renderPortfolioPage(data);
+      renderInformalCommercePage(data);
     } catch (err) {
       console.warn("Live console data unavailable, showing static example:", err);
     }

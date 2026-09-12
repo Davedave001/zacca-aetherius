@@ -31,6 +31,10 @@ from typing import Any
 
 from zacca_dcs.governance.consent import require_consent
 from zacca_dcs.governance.consent_store import ConsentStore
+from zacca_dcs.governance.pii import redact
+from zacca_dcs.informal_commerce.concentration import compute_customer_concentration
+from zacca_dcs.informal_commerce.inventory import compute_restock_activity
+from zacca_dcs.informal_commerce.velocity import compute_sales_velocity
 from zacca_dcs.output_forecast.livestock import forecast_herd
 from zacca_dcs.output_forecast.schema import HerdProfile
 from zacca_dcs.portfolio_risk.events import EventShock, active_events, real_time_adjusted_pd
@@ -38,16 +42,27 @@ from zacca_dcs.portfolio_risk.learned_pd import estimate_segment_pd, train_segme
 from zacca_dcs.portfolio_risk.macro import macro_adjusted_pd
 from zacca_dcs.portfolio_risk.schema import MacroIndicators, PortfolioAssumptions, SegmentProfile
 from zacca_dcs.portfolio_risk.simulation import simulate_portfolio_losses
-from zacca_dcs.wedges.cascade_risk.cascade_sim import capital_readiness, most_fragile, simulate_default
+from zacca_dcs.retrieval.connectors.informal_sources.chama_ledger import (
+    compute_consistency as compute_chama_consistency,
+)
+from zacca_dcs.retrieval.connectors.informal_sources.chama_ledger import parse_chama_ledger
+from zacca_dcs.retrieval.connectors.informal_sources.handwritten_ledger import parse_ledger
+from zacca_dcs.retrieval.connectors.informal_sources.invoice_extractor import extract_invoice
+from zacca_dcs.retrieval.connectors.informal_sources.whatsapp_export import (
+    extract_transactions as extract_whatsapp_transactions,
+)
+from zacca_dcs.retrieval.connectors.informal_sources.whatsapp_export import (
+    parse_export as parse_whatsapp_export,
+)
+from zacca_dcs.wedges.cascade_risk.cascade_sim import (
+    capital_readiness,
+    most_fragile,
+    simulate_default,
+)
 from zacca_dcs.wedges.cascade_risk.guarantor_graph import GuarantorGraph
 from zacca_dcs.wedges.cascade_risk.schema import GuarantorLink, Loan, LoanStatus, Member
 from zacca_dcs.wedges.contradiction.detector import detect as detect_contradiction
 from zacca_dcs.wedges.contradiction.livelihood import combined_business_context
-from zacca_dcs.wedges.contradiction.seasonality import (
-    SeasonalityResult,
-    apply_to_business_profile,
-    detect_seasonality,
-)
 from zacca_dcs.wedges.contradiction.schema import (
     BusinessProfile,
     IncomeActivity,
@@ -55,16 +70,28 @@ from zacca_dcs.wedges.contradiction.schema import (
     ObservedBehavior,
     StatedApplication,
 )
+from zacca_dcs.wedges.contradiction.seasonality import (
+    SeasonalityResult,
+    apply_to_business_profile,
+    detect_seasonality,
+)
 from zacca_dcs.wedges.fraud_ring.graph import FraudRingGraph
 from zacca_dcs.wedges.fraud_ring.schema import Application, LinkageSignal
 
 _CASE_BOOK_PATH = "/data/console_case_book.json"
 _CONSENT_DB_PATH = "/data/consent_store.sqlite3"
 
-# All five sections double as the consent "data category" names checked against a
+# All six sections double as the consent "data category" names checked against a
 # subject's granted scope — see save_case_book(). Kept in one place so a new section
 # can't be added to the upload schema without also updating what consent covers it.
-_SECTION_NAMES = ("fraud_ring", "cascade_risk", "contradiction", "portfolio_risk", "output_forecast")
+_SECTION_NAMES = (
+    "fraud_ring",
+    "cascade_risk",
+    "contradiction",
+    "portfolio_risk",
+    "output_forecast",
+    "informal_commerce",
+)
 
 # Seeded lazily (first call to save_case_book, never at import time — see
 # ConsentStore's own docstring on why construction must not touch the filesystem) so
@@ -502,6 +529,249 @@ def _compute_output_forecast(herd: HerdProfile | None, horizon_months: int) -> d
     }
 
 
+# ── Informal Commerce Signal (Build Phase 6d wiring) ────────────────────────────────────
+#
+# Ties the Build Phase 6c connectors (WhatsApp export, invoice extractor, handwritten
+# ledger, chama ledger) to the Build Phase 6d analytics tools (velocity, restock
+# activity, customer concentration) into one demonstrable case-book section — the gap
+# explicitly flagged as remaining in docs/agentic-tool-platform-plan.md §7. Every
+# connector's own module-level parse function is called directly here, the same "call
+# the wedge logic in-process" pattern every other section in this file already uses
+# (none of the sections above go through ReadOnlyConnector.retrieve()'s consent/audit
+# path either — see the plan's own 6b note on why that's a separate, larger change).
+
+
+@dataclass
+class _InformalCommerceInputs:
+    """Raw, already-extracted text plus the explicit dates every connector here
+    requires (CLEANROOM.md §2: never assume "this year" from wall-clock time for
+    records that could cover any past period). Any subset of the four sources may be
+    omitted — a lender uploads whatever records this specific MSME actually keeps."""
+
+    as_of: datetime.date
+    whatsapp_text: str | None = None
+    invoice_texts: list[str] | None = None
+    ledger_text: str | None = None
+    ledger_year: int | None = None
+    chama_text: str | None = None
+    chama_default_year: int | None = None
+
+
+def _default_informal_commerce_objects() -> _InformalCommerceInputs:
+    # A small food vendor's records for one August (illustrative, not tied to the
+    # B0117 contradiction example's own evaluation month) — enough of each source to
+    # demonstrate the full connector -> analytics pipeline out of the box, matching the
+    # plan's "zero-friction first touch" design principle (§5).
+    # Dates are day-first (D/M/Y) — whatsapp_export.py's own parsing convention
+    # (`_parse_date`'s ambiguous-field default), the same as every other connector's
+    # date parser in this codebase.
+    whatsapp_text = (
+        "[1/8/26, 9:14 AM] Mary Wanjiru: Order 2kg beans, will pick up today\n"
+        "[1/8/26, 9:20 AM] Mary Wanjiru: Paid Ksh 800 mpesa\n"
+        "[3/8/26, 10:02 AM] John Otieno: Sent Ksh 500 for maize flour\n"
+        "[6/8/26, 4:45 PM] Mary Wanjiru: Order rice 3kg, payment sent Ksh 600\n"
+        "[10/8/26, 8:30 AM] Grace Achieng: Mpesa payment Ksh 450 received thanks\n"
+    )
+    ledger_text = (
+        "1/8 Sold vegetables 1200\n"
+        "3/8 Bought stock 3000\n"
+        "5/8 Sold maize flour 900\n"
+        "8/8 Sold beans 1500\n"
+        "10/8 Bought sacks of rice 4000\n"
+        "15/8 Sold onions 1100\n"
+    )
+    invoice_text = (
+        "Invoice Number: INV-2026-014\n"
+        "Invoice Date: 2026-08-05\n"
+        "Vendor: Kajiado Wholesalers\n"
+        "Bill To: Mary's Kiosk\n"
+        "Rice 50kg bag 4500\n"
+        "Cooking oil 20L 3800\n"
+        "Subtotal 8300\n"
+        "Tax 0\n"
+        "Total 8300\n"
+    )
+    chama_text = (
+        "Meeting: 1/7\nM1: 500\nM2: 500\nM3: 500\n"
+        "Meeting: 8/7\nM1: 500\nM2: 500\n"
+        "Meeting: 15/7\nM1: 500\nM2: 500\nM3: 500\n"
+    )
+    return _InformalCommerceInputs(
+        as_of=datetime.date(2026, 8, 15),
+        whatsapp_text=whatsapp_text,
+        invoice_texts=[invoice_text],
+        ledger_text=ledger_text,
+        ledger_year=2026,
+        chama_text=chama_text,
+        chama_default_year=2026,
+    )
+
+
+def _parse_informal_commerce_objects(section: dict[str, Any]) -> _InformalCommerceInputs:
+    return _InformalCommerceInputs(
+        as_of=datetime.date.fromisoformat(section["as_of"]),
+        whatsapp_text=section.get("whatsapp_export_text"),
+        invoice_texts=section.get("invoice_texts"),
+        ledger_text=section.get("handwritten_ledger_text"),
+        ledger_year=section.get("ledger_year"),
+        chama_text=section.get("chama_ledger_text"),
+        chama_default_year=section.get("chama_default_year"),
+    )
+
+
+def _parse_loose_invoice_date(raw: str) -> datetime.date | None:
+    """`invoice_extractor.py` deliberately keeps `invoice_date` as a raw, unparsed
+    string (it doesn't commit to one format — see its own docstring). Restock cadence
+    needs an actual date, so this wiring-only helper tries ISO first, then falls back
+    to the same ambiguous-D/M-defaults-to-day-first convention every other connector's
+    date parser in this codebase already uses, for consistency. Returns None (excluded
+    from restock cadence, not guessed at) rather than raising, on anything else."""
+    raw = raw.strip()
+    try:
+        return datetime.date.fromisoformat(raw)
+    except ValueError:
+        pass
+    parts = raw.replace("-", "/").split("/")
+    if len(parts) != 3:
+        return None
+    try:
+        a, b, c = (int(p) for p in parts)
+    except ValueError:
+        return None
+    year = c if c > 99 else 2000 + c
+    if a > 12:
+        day, month = a, b
+    elif b > 12:
+        month, day = a, b
+    else:
+        day, month = a, b  # ambiguous — default to day-first
+    try:
+        return datetime.date(year, month, day)
+    except ValueError:
+        return None
+
+
+def _compute_informal_commerce(inputs: _InformalCommerceInputs) -> dict[str, Any] | None:
+    """None (not a zeroed section) when no source was supplied at all — "nothing
+    uploaded" is a different state from "uploaded but empty", the same distinction
+    `_compute_output_forecast` already draws for a herd-less case."""
+    if not any([inputs.whatsapp_text, inputs.invoice_texts, inputs.ledger_text, inputs.chama_text]):
+        return None
+
+    sales_transactions: list[tuple[datetime.date, float]] = []
+    customer_transactions: list[tuple[str, float]] = []
+    restock_transactions: list[tuple[datetime.date, float]] = []
+
+    whatsapp_summary: dict[str, Any] | None = None
+    if inputs.whatsapp_text is not None:
+        messages = parse_whatsapp_export(inputs.whatsapp_text)
+        wa_transactions = extract_whatsapp_transactions(messages)
+        for t in wa_transactions:
+            if t.kind in ("order", "payment"):
+                sales_transactions.append((t.message_date, t.amount))
+            # Redacted before it's ever used as a grouping key or leaves this function —
+            # deterministic hashing (governance/pii.py) means repeat-sender counting for
+            # concentration is unaffected by grouping on the token instead of the name.
+            customer_id = redact({"sender_name": t.sender_name})["sender_name"]
+            customer_transactions.append((customer_id, t.amount))
+        whatsapp_summary = redact(
+            {
+                "message_count": len(messages),
+                "transaction_count": len(wa_transactions),
+                "transactions": [
+                    {
+                        "message_date": t.message_date.isoformat(),
+                        "sender_name": t.sender_name,
+                        "amount": t.amount,
+                        "kind": t.kind,
+                    }
+                    for t in wa_transactions
+                ],
+            }
+        )
+
+    ledger_summary: dict[str, Any] | None = None
+    if inputs.ledger_text is not None:
+        if inputs.ledger_year is None:
+            raise ValueError("ledger_year is required when handwritten_ledger_text is supplied")
+        entries, structured, scanned = parse_ledger(inputs.ledger_text, ledger_year=inputs.ledger_year)
+        for e in entries:
+            if e.kind == "income":
+                sales_transactions.append((e.entry_date, e.amount))
+            elif e.kind == "expense":
+                restock_transactions.append((e.entry_date, e.amount))
+        ledger_summary = redact(
+            {
+                "entries": [
+                    {
+                        "entry_date": e.entry_date.isoformat(),
+                        "description": e.description,
+                        "amount": e.amount,
+                        "kind": e.kind,
+                    }
+                    for e in entries
+                ],
+                "confidence": round(structured / scanned, 4) if scanned else 0.0,
+            }
+        )
+
+    invoice_summaries: list[dict[str, Any]] = []
+    for raw_text in inputs.invoice_texts or []:
+        invoice = extract_invoice(raw_text)
+        invoice_amount = invoice.stated_total if invoice.stated_total is not None else invoice.line_items_sum
+        invoice_date = _parse_loose_invoice_date(invoice.invoice_date) if invoice.invoice_date else None
+        if invoice_date is not None and invoice_amount:
+            restock_transactions.append((invoice_date, invoice_amount))
+        invoice_summaries.append(
+            redact(
+                {
+                    "invoice_number": invoice.invoice_number,
+                    "invoice_date": invoice.invoice_date,
+                    "vendor_name": invoice.vendor_name,
+                    "amount": invoice_amount,
+                    "date_recognised": invoice_date is not None,
+                }
+            )
+        )
+
+    chama_summary: dict[str, Any] | None = None
+    if inputs.chama_text is not None:
+        if inputs.chama_default_year is None:
+            raise ValueError("chama_default_year is required when chama_ledger_text is supplied")
+        contributions, structured, scanned = parse_chama_ledger(inputs.chama_text, default_year=inputs.chama_default_year)
+        consistency = compute_chama_consistency(contributions)
+        chama_summary = redact(
+            {
+                "member_consistency": [asdict(m) for m in consistency],
+                "n_meetings": consistency[0].meetings_total if consistency else 0,
+                "confidence": round(structured / scanned, 4) if scanned else 0.0,
+            }
+        )
+
+    velocity = compute_sales_velocity(sales_transactions, as_of=inputs.as_of)
+    concentration = compute_customer_concentration(customer_transactions)
+    inventory = compute_restock_activity(
+        restock_transactions, sales_revenue_total=velocity.revenue_total, as_of=inputs.as_of
+    )
+
+    return {
+        "as_of": inputs.as_of.isoformat(),
+        "sources_provided": {
+            "whatsapp_export": inputs.whatsapp_text is not None,
+            "invoice_count": len(inputs.invoice_texts or []),
+            "handwritten_ledger": inputs.ledger_text is not None,
+            "chama_ledger": inputs.chama_text is not None,
+        },
+        "velocity": asdict(velocity),
+        "inventory": asdict(inventory),
+        "concentration": asdict(concentration),
+        "whatsapp": whatsapp_summary,
+        "handwritten_ledger": ledger_summary,
+        "invoices": invoice_summaries or None,
+        "chama": chama_summary,
+    }
+
+
 # ── Public API ───────────────────────────────────────────────────────────────────────────
 
 
@@ -541,12 +811,19 @@ def build_console_data() -> dict[str, Any]:
         herd, horizon_months = _default_output_forecast_objects()
     output_forecast = _compute_output_forecast(herd, horizon_months)
 
+    if "informal_commerce" in case_book:
+        informal_inputs = _parse_informal_commerce_objects(case_book["informal_commerce"])
+    else:
+        informal_inputs = _default_informal_commerce_objects()
+    informal_commerce = _compute_informal_commerce(informal_inputs)
+
     return {
         "fraud_ring": fraud_ring,
         "cascade_risk": cascade_risk,
         "contradiction": contradiction,
         "portfolio_risk": portfolio_risk,
         "output_forecast": output_forecast,
+        "informal_commerce": informal_commerce,
         "is_example_data": case_book == {},
     }
 
@@ -625,6 +902,22 @@ def save_case_book(payload: dict[str, Any]) -> dict[str, Any]:
             raise ValueError(f"output_forecast section: {e}") from e
         stored["output_forecast"] = payload["output_forecast"]
         ingested.append(f"output/asset forecast ({herd.livestock_type})" if herd else "cleared output forecast")
+
+    if "informal_commerce" in payload:
+        try:
+            informal_inputs = _parse_informal_commerce_objects(payload["informal_commerce"])
+        except Exception as e:
+            raise ValueError(f"informal_commerce section: {e}") from e
+        stored["informal_commerce"] = payload["informal_commerce"]
+        n_sources = sum(
+            [
+                informal_inputs.whatsapp_text is not None,
+                bool(informal_inputs.invoice_texts),
+                informal_inputs.ledger_text is not None,
+                informal_inputs.chama_text is not None,
+            ]
+        )
+        ingested.append(f"informal-commerce signal ({n_sources} source(s))")
 
     # `ingested` is guaranteed non-empty here: `sections_present` (checked above) and the
     # `if "<section>" in payload` branches below it are built from the same condition set.
