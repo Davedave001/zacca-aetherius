@@ -2210,6 +2210,21 @@
         </ul>`
         : "";
 
+    const seasonalityHtml = c.seasonality
+      ? `
+        <h3 class="section-label">Seasonality <span class="badge mono">derived from history</span></h3>
+        <p class="body-text">Low-season months above were measured from ${c.seasonality.data_points} observed month(s) across ${c.seasonality.months_observed} distinct calendar month(s) — not hand-entered.</p>
+        <div class="context-list">
+          ${Object.entries(c.seasonality.monthly_ratios)
+            .sort((a, b) => Number(a[0]) - Number(b[0]))
+            .map(([month, ratio]) => {
+              const isLow = c.seasonality.low_season_months.includes(Number(month));
+              return `<div class="details-row"><div class="cell-label">Month ${month}${isLow ? " (low season)" : ""}</div><div class="cell-value">×${ratio} of normal</div></div>`;
+            })
+            .join("")}
+        </div>`
+      : "";
+
     const activityLabel = { formal_employment: "Formal employment" };
     const livelihoodHtml = c.livelihood
       ? `
@@ -2238,6 +2253,7 @@
         <div class="details-cell"><div class="cell-label">Observed inflow (mo)</div><div class="cell-value">KES ${c.observed_inflow_monthly.toLocaleString()}</div></div>
       </div>
       ${contextHtml}
+      ${seasonalityHtml}
       ${livelihoodHtml}
       ${outputForecastHtml}
       <h3 class="section-label">Flags (${c.flags.length})</h3>

@@ -1,0 +1,220 @@
+# Agentic Tool Platform & Informal Commerce Signal — Brainstorm-to-Plan
+
+*Captures a multi-session brainstorming thread end to end: the problem restatement, the
+Affirm/Spreedly research that shaped it, the new tool family it produced, the
+distribution model, and the UI/UX implications — turned into a dependency-ordered build
+plan. This is a companion to [`../PHASES.md`](../PHASES.md) (the execution tracker) and
+[`../CLEANROOM.md`](../CLEANROOM.md) (the non-negotiable discipline every item below
+still answers to) — not a replacement for either.*
+
+---
+
+## 1. The problem, restated precisely
+
+MSMEs conduct real, provable economic activity that formal credit infrastructure cannot
+see, because it lives in paper ledgers, WhatsApp threads, invoices, and chama/SACCO group
+books instead of a bank statement or POS export. The measurable consequences: exorbitant
+interest rates (risk priced blind), credit-shaming (a normal seasonal dip misread as
+distress), no non-collateralized loans (no legible evidence to substitute for physical
+collateral), and loan sizes capped far below what the underlying business could actually
+service.
+
+Every item in this plan exists to close that visibility gap — never to build a second,
+faster way to say yes or no. **The constraint is fixed, not up for renegotiation as this
+plan grows**: every new tool, connector, and surface below still emits a flag, a graph,
+a risk map, or a metric — never a score or an approve/deny decision (CLEANROOM.md §3).
+
+## 2. What shaped this direction
+
+Two industry reference points, researched directly (PYMNTS interviews + Spreedly's own
+site), not assumed:
+
+- **Affirm (transaction-level underwriting, "honest finance")** — the transferable idea
+  is *philosophy*, not mechanism: price/evaluate the specific decision in front of you
+  using current context (cash flow, timing, season), and make the reasoning visible
+  before a decision is acted on. The mechanism itself — Affirm auto-prices and
+  auto-declines a purchase in real time — is explicitly **not** transferable; that is
+  exactly the auto-decisioning CLEANROOM.md §3 rules out. What we borrow: tie the
+  existing real-time event layer (`src/zacca_dcs/portfolio_risk/events.py`) and the
+  seasonal cash-flow modelling (`src/zacca_dcs/wedges/contradiction/livelihood.py`) to
+  the *specific* loan request in front of an underwriter, not only the portfolio.
+- **Spreedly (payment orchestration, "Agentic" product)** — researched directly at
+  spreedly.com: it is **not** an agent-orchestration or UI reference architecture. It is
+  a tokenization/routing platform whose "Agentic" product is a thin adapter layer onto
+  *other companies'* emerging standards (OpenAI ACP, Google UCP/ECP/AP2, Visa TAP/VIC,
+  Mastercard Agent Pay) — no published API/UI/human-review details, and explicitly no
+  human-in-the-loop step (their whole pitch is removing friction from a transaction).
+  What transfers: the **adapter-not-engine distribution pattern** (meet the agent
+  wherever it already lives, rather than building one proprietary protocol), the
+  **"merchant of record" → "lender of record" trust framing** (whichever channel
+  surfaces Zacca's evidence, the lender remains the decision-maker of record), and the
+  **portable-token → portable-audit-trail parallel** (the existing PROV-O export,
+  `src/zacca_dcs/audit/decision_graph.py`, already gives lenders evidence that isn't
+  locked into Zacca's own UI). What explicitly does **not** transfer: there is no
+  human-in-the-loop pattern to borrow, because Spreedly doesn't have one — their problem
+  (frictionless checkout) is the mirror image of ours (friction-preserving human
+  underwriting). This is a deliberate stopping point for the analogy, not a gap in the
+  research.
+
+## 3. New tool family: Informal Commerce Signal
+
+Turns the records MSMEs actually keep into the same structured evidence a POS system
+would produce automatically. Every row below traces to a stated pain point from §1.
+
+| Tool | Raw source | Output | Hooks into |
+|---|---|---|---|
+| **Sales velocity** | Handwritten ledger (pre-OCR'd text), WhatsApp order confirmations | Transactions/day, revenue trend, days-since-last-sale | `livelihood.IncomeActivity.expected_monthly_contribution` — derived from evidence instead of lender-declared |
+| **Stock movement / turnover** | Handwritten stock book, purchase invoices (= restock events) | Turnover ratio, days-inventory-outstanding, stockout frequency | New schema; same family as sales velocity |
+| **Seasonality detector** | ≥1 year of dated sales/inventory records | Month-by-month seasonal index | Automates `wedges/contradiction/schema.py`'s `BusinessProfile.low_season_months`/`low_season_factor` — today hand-entered by a lender, this derives them from real history |
+| **Repeat-customer / concentration** | WhatsApp order threads, M-Pesa counterparty patterns, invoice customer names | Repeat-customer rate, order frequency, revenue-concentration risk | Extends `retrieval/connectors/mpesa.py`'s existing counterparty pseudonymization; a new fragility flag parallel to `fraud_ring`'s fan-out concept, but for customer concentration instead of applicant fan-out |
+| **Sales turnover extraction** | WhatsApp payment confirmations, invoices, ledgers | The `mpesa_inflow_monthly`-style number, sourced from messy inputs instead of assumed clean | `wedges/contradiction/schema.py`'s `ObservedBehavior.mpesa_inflow_monthly` |
+| **Chama/SACCO contribution consistency** | Group contribution/savings records | Contribution consistency rate, standing within group | Complements `wedges/cascade_risk/schema.py`'s `Member.savings_balance` — the positive discipline signal, where cascade-risk is the negative exposure signal |
+
+### 3a. New connector family for informal sources
+
+Zacca does not build OCR or document-AI in-house — that's a solved problem elsewhere,
+and reinventing it would be exactly the kind of unverified assumption CLEANROOM.md §2
+warns against. Each connector consumes **already-extracted text** from an existing
+OCR/document-extraction step; Zacca's own scope is structuring that text into
+transactions, not reading the image.
+
+- `retrieval/connectors/informal_sources/handwritten_ledger.py`
+- `retrieval/connectors/informal_sources/whatsapp_export.py` (standard WhatsApp
+  chat-export `.txt` format)
+- `retrieval/connectors/informal_sources/invoice_extractor.py`
+- `retrieval/connectors/informal_sources/chama_ledger.py`
+
+### 3b. Reliability handling — reuses an existing mechanism, doesn't invent one
+
+`retrieval/connectors/business_profile.py` already ties confidence to record-keeping
+method (notebook vs. POS vs. app), per the MSME field study's own reliability finding.
+Every new informal source plugs into that **same** dial — a handwritten-ledger-derived
+sales-velocity figure gets a lower confidence than a POS export, and that confidence
+flows straight into `core/escalation.py`'s existing PROCEED/TIGHTEN/HUMAN REVIEW gate.
+No new trust mechanism is needed; this is additive data feeding an existing gate.
+
+## 4. Distribution: agent-callable tool packaging
+
+**Current state**: the `Tool` contract already exists and is already used internally —
+`core/tools.py`'s `Tool`/`ToolRegistry`, `aetherius/tools.py`'s `SignatureTool` /
+`AnalogyTool` / `ContradictionTool`, and `retrieval/connectors/base.py`'s `ConnectorTool`
+adapter. Today these are only reachable by Zacca's own internal agent loop
+(`core/agent.py`).
+
+**Target state**, applying the adapter-not-engine pattern from §2: the same tools,
+reachable externally through multiple thin adapters instead of one proprietary protocol —
+
+- an MCP server (Anthropic/Claude ecosystem),
+- an OpenAI-style function-calling schema,
+- a generic REST/webhook fallback for lenders with custom-built copilots.
+
+Every adapter wraps the **same** enforced path — `ReadOnlyConnector.retrieve()`'s
+consent gate and audit-trail write — regardless of which external caller invokes it.
+The response is always a `ToolResult` (flag/graph/risk map + confidence), never a score
+or decision; the adapter changes *who* can call the tool, never *what* it's allowed to
+return.
+
+**Model-agnostic / offline-capable**: `core/llm.py`'s existing local/Anthropic/
+OpenAI-compatible adapter pattern already means the orchestrating model is swappable.
+The tool layer must stay agnostic to that choice — a SACCO running a local model router
+against on-prem data calls the same tools the same way a cloud-hosted lender copilot
+does.
+
+**Stated trust principle** (make explicit, the way Spreedly states token portability):
+*"Whichever agent or channel surfaces Zacca's evidence, the lender remains the
+decision-maker of record."*
+
+## 5. UI/UX: three surfaces, one evidence layer
+
+"Seamless" means Zacca shows up where an underwriter already works, not one more tab.
+
+1. **The console** (`Aetherius/web/index.html`, already built) — for institutions
+   without their own loan-origination system (LOS) or copilot.
+2. **An embeddable widget** — the existing flag-card and connectivity-graph components,
+   packaged as a standalone panel a lender's IT team can drop into their own LOS with
+   one script tag, backed by the same `/v1/console/data`-style API.
+3. **Agent tool calls** (§4) — no UI at all; evidence surfaces inside whatever
+   interface the underwriter's own copilot already provides.
+
+Design principles carried across all three:
+
+- Progressive disclosure, verdict-free headline first — extends the existing
+  Queue → Detail pattern, not a redesign of it.
+- Explainability visible without a click — reason codes and evidence readable at a
+  glance.
+- **Confidence as a first-class visual language**, not a footnote — now that informal
+  sources (§3) bring genuinely variable reliability into the picture, confidence needs
+  visual weight on par with severity.
+- **The human-in-the-loop boundary drawn on screen, not just enforced in code** — a
+  structurally separate "Zacca's evidence" panel next to (never merged into) an explicit
+  "Underwriter decision" field.
+- One-click evidence export into the case file, using the existing PROV-O trail.
+- Workflow-native notifications (Slack/Teams/email) deep-linking back to the relevant
+  view, instead of relying on underwriters to poll a dashboard.
+- Zero-friction first touch — a bundled "sample case" mode so the upload-to-flags promise
+  is demonstrable in a sales conversation without real data on hand.
+- White-label option for larger institutions, reinforcing "portable, not locked in."
+
+## 6. Boundary restatement, applied line by line
+
+Every row in §3's table outputs a rate, an index, a ratio, or a flag — never a score.
+Every adapter in §4 returns a `ToolResult`, never a decision. Every UI surface in §5
+visually separates Zacca's evidence from the lender's decision rather than merging them
+into one recommendation. If any future change to this plan produces a function that
+returns approve/deny or a numeric creditworthiness score, that is a defect per
+CLEANROOM.md §3 — reject it in review, regardless of which section of this plan it
+came from.
+
+## 7. Proposed build order
+
+Dependency-ordered; each item ships with its own test suite before being trusted
+(CLEANROOM.md §2), same discipline as every Build Phase in `PHASES.md`.
+
+- [x] **6a. Seasonality detector** (`src/zacca_dcs/wedges/contradiction/seasonality.py`)
+  — `detect_seasonality()` derives `low_season_months`/`low_season_factor` from raw
+  monthly history instead of a lender hand-entering them; classification uses the
+  overall mean, but the reported factor is recomputed against the mean of the
+  *non*-low-season months specifically (the low months would otherwise drag their own
+  baseline down and understate the dip — caught by a failing test before this shipped).
+  `apply_to_business_profile()`/`apply_to_income_activity()` return an updated copy.
+  Recovers the exact `low_season_months=[4, 11]`, `low_season_factor≈0.6` already used
+  as the bundled example's hand-authored fixture, from raw observations — a real
+  cross-check, not just a unit test in isolation. Wired into `console_data.py`: an
+  uploaded case's `contradiction.seasonality_observations` (a list of `[month, value]`
+  pairs) overrides whatever `business_context` was given; the Contradictions tab renders
+  the full per-month ratio table when present. 10 new tests, all passing; full suite at
+  225.
+- [ ] **6b. Provenance / "known agent" field** on ingested evidence — human vs.
+  authorized-agent vs. unverified-automated source, feeding `confidence` and the
+  PROV-O trail. Small, additive, zero boundary risk. Closes the real gap Spreedly's
+  "good bots" framing surfaced: automated MSME data submission (bookkeeping bots,
+  aggregators) shouldn't trip the same fan-out alarm a real fraud ring does.
+- [ ] **6c. Informal-source connectors** (§3a) — staged individually, likely
+  WhatsApp-export first (highest MSME prevalence in the field study), then invoice,
+  handwritten ledger, chama ledger.
+- [ ] **6d. Remaining Informal Commerce Signal tools** (sales velocity, stock movement,
+  repeat-customer/concentration, sales turnover extraction, chama contribution
+  consistency) — depend on 6c's parsed data being available.
+- [ ] **6e. External tool packaging** (§4) — MCP server first (matches this session's
+  own ecosystem), then an OpenAI-style function-calling adapter.
+- [ ] **6f. Embeddable widget packaging** (§5.2) — depends on 6e's API surface being
+  stable.
+- [ ] **6g. UI refinements** (§5 design principles) — confidence visual language,
+  human-in-the-loop panel, one-click export, workflow notifications.
+
+## 8. Open questions — decisions needed before building, not engineering guesses
+
+- Which informal-source connector should actually go first: WhatsApp, invoice,
+  handwritten ledger, or chama ledger? (Plan above guesses WhatsApp on prevalence: worth
+  confirming against real pilot-lender demand.)
+- MCP, OpenAI function-calling, or both, for the first external adapter? Depends on
+  which lenders/partners are actually building copilots today.
+- Embeddable widget: iframe vs. web component — depends on the target LOS platforms
+  pilot lenders actually run, which isn't known without a specific pilot engagement.
+
+## 9. Explicit non-goals
+
+- No OCR or document-AI built in-house — always consumes pre-extracted text.
+- No frictionless, no-human-review transaction flow of the kind Spreedly's Agentic
+  product implements — deliberately rejected, not merely unbuilt.
+- No function anywhere in this plan that returns a score, an approval, or a decision.

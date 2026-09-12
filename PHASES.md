@@ -82,6 +82,23 @@ needs it to exist in the first place, per app.py's own docstring.*
 
 - [ ] Stablecoin disbursement hook (`settlement/stablecoin.py`)
 
+## Build Phase 6 — Agentic tool platform & informal commerce signal
+*Full brainstorm, distribution model, and dependency-ordered build list live in
+[`docs/agentic-tool-platform-plan.md`](docs/agentic-tool-platform-plan.md) — this section
+just tracks status, same as every other Build Phase here.*
+
+- [x] **6a. Seasonality detector** (`src/zacca_dcs/wedges/contradiction/seasonality.py`)
+  — derives `low_season_months`/`low_season_factor` from raw monthly history instead of
+  a lender hand-entering them; recovers the bundled example's exact hand-authored
+  fixture from raw observations as a cross-check. Wired into `console_data.py`
+  (`contradiction.seasonality_observations`) and the Contradictions tab.
+- [ ] 6b. Provenance / "known agent" field on ingested evidence
+- [ ] 6c. Informal-source connectors (WhatsApp export, invoice, handwritten ledger, chama ledger)
+- [ ] 6d. Remaining Informal Commerce Signal tools (sales velocity, stock movement, repeat-customer/concentration, turnover extraction, chama contribution consistency)
+- [ ] 6e. External tool packaging (MCP server, then OpenAI-style function-calling adapter)
+- [ ] 6f. Embeddable widget packaging
+- [ ] 6g. UI refinements (confidence visual language, human-in-the-loop panel, one-click export, workflow notifications)
+
 ---
 
 ## Success criteria (implementation plan §9)
