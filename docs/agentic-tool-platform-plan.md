@@ -428,8 +428,55 @@ Dependency-ordered; each item ships with its own test suite before being trusted
     the two adapters' existing test files (8 more). Full suite at 353; lint and mypy
     both confirmed at their pre-existing baseline count (verified via `git stash`/
     re-run, not assumed) — zero new findings.
-- [ ] **6f. Embeddable widget packaging** (§5.2) — depends on 6e's API surface being
-  stable.
+- [x] **6f. Embeddable widget packaging** (§5.2) — `Aetherius/web/zacca-widget.js`, a
+  self-contained (no external CSS/font/script dependency — the "one script tag"
+  promise would break with a second include) panel a lender drops into their own LOS:
+  `<div id="zacca-panel"></div><script src=".../widget/zacca-widget.js"
+  data-target="zacca-panel"></script>` auto-mounts; `ZaccaWidget.mount(target,
+  {apiBase})` is also exposed for manual control (several panels on one page, or
+  mounting after other async setup). Backed by the same `GET /v1/console/data` the
+  console itself uses, per the plan's own §5.2 wording — not the Build Phase 6e
+  tool-calling API, a deliberate scope line, not an oversight. All CSS is scoped under
+  a `.zacca-widget` root with its OWN custom properties (`--zw-*`), never inherited
+  from the host page, since an embedded widget cannot assume anything about a
+  third-party page's styles; supports `prefers-color-scheme` for light/dark. Renders
+  the same flag-card list the Contradictions tab does (identical severity → tone
+  mapping: high → danger/"HUMAN REVIEW", elevated → warning/"TIGHTEN", else →
+  success/"PROCEED") and a connectivity graph from `fraud_ring.nodes/edges/rings`.
+  **Honest scope note, stated plainly rather than silently overreaching**: the graph
+  is a DELIBERATELY simplified fixed circular layout, not a byte-for-byte port of the
+  console's own force-directed one (`index.html`'s `renderConnectivityGraph`), which
+  depends on several console-only helper functions (`computeForceLayout`, minimap,
+  chrome, starfield) this standalone file does not duplicate — same nodes/edges/ring-
+  severity colouring, a plainer arrangement. The human-in-the-loop boundary from §5's
+  design principles is on screen here too, not just enforced in code: a fixed header
+  line reads "Zacca's evidence, not a decision — the lender remains the decision-maker
+  of record."
+
+  CORS: `Aetherius/app.py`'s `api_app` gained `CORSMiddleware` (origins configurable
+  via `ZACCA_WIDGET_ALLOWED_ORIGINS`, `.env.example`, default `"*"` for the demo mode)
+  — needed because the widget runs on a DIFFERENT origin than this API when embedded
+  on a lender's own domain, and a browser blocks that fetch without CORS headers by
+  default. Verified by reading every route in `app.py` that none carries any
+  authentication (no API key, no session cookie) today, so this widens who can
+  legally `fetch()` data that was already publicly readable via `curl`/server-to-
+  server — not a new exposure, stated as a real scope note for a future pilot to
+  tighten rather than left implicit. `GET /widget/zacca-widget.js` serves the file
+  itself (`FileResponse`, `application/javascript`); both additions documented in
+  `DEPLOYMENT.md`'s route table.
+
+  Verified with the same Node `vm` + DOM/canvas-stub discipline used for every other
+  UI change this session, fed the REAL `build_console_data()` JSON (not a fixture):
+  the populated render (header, flag list, one `arc()` per graph node, one `stroke()`
+  per edge — counted directly against the real 5-node/10-edge example fraud ring, not
+  assumed), the empty-state render (no flags, no nodes — the graph's own text
+  fallback), and the fetch-rejection error path all pass. `app.py` itself is NOT
+  imported or executed anywhere in this verification — it performs kernel-level file-
+  descriptor redirection and an unconditional `sys.exit(1)` at module import time if
+  `/data` doesn't exist (this dev machine's `/data` resolves unpredictably — see the
+  session's earlier stray-file notes), so the edit was verified by careful reading
+  plus `ast.parse` for a syntax check, a deliberate, stated exception to this
+  project's normal "run it, don't just read it" verification discipline.
 - [ ] **6g. UI refinements** (§5 design principles) — confidence visual language,
   human-in-the-loop panel, one-click export, workflow notifications.
 

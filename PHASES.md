@@ -146,7 +146,26 @@ just tracks status, same as every other Build Phase here.*
   6); lint and mypy confirmed at their pre-existing baseline count throughout — see the
   plan doc for the full trace, including a narrow mypy finding documented inline
   rather than silently suppressed.
-- [ ] 6f. Embeddable widget packaging
+- [x] 6f. Embeddable widget packaging — `Aetherius/web/zacca-widget.js`, a
+  self-contained (no external CSS/font/script dependency) panel a lender drops into
+  their own LOS with one script tag, auto-mounting via `data-target` or manually via
+  `ZaccaWidget.mount()`. Backed by the same `GET /v1/console/data` the console uses
+  (not the 6e tool-calling API — a deliberate scope line per the plan's own §5.2
+  wording). Renders the same flag-card list the Contradictions tab does plus a
+  connectivity graph — a deliberately simplified fixed circular layout, not a
+  byte-for-byte port of the console's own force-directed one, stated plainly. All CSS
+  scoped under its own `.zacca-widget` root, never inherited from the host page.
+  `Aetherius/app.py` gained `CORSMiddleware` on `api_app` (origins via the new
+  `ZACCA_WIDGET_ALLOWED_ORIGINS` env var) since the widget calls this API from a
+  different origin when embedded elsewhere — verified no route in `app.py` carries
+  any auth today, so this widens reachability of already-public data, not a new
+  exposure. Verified with the same Node `vm`/DOM-stub discipline as every other UI
+  change, fed the real `build_console_data()` JSON (arc/stroke counts checked
+  directly against the real fraud-ring node/edge counts); `app.py` itself was not
+  imported/run (it does kernel-level fd redirection and an unconditional `sys.exit(1)`
+  at import time if `/data` is missing) — verified by careful reading plus
+  `ast.parse` instead, a stated exception to the usual "run it" discipline. See the
+  plan doc for the full trace.
 - [ ] 6g. UI refinements (confidence visual language, human-in-the-loop panel, one-click export, workflow notifications)
 
 ---

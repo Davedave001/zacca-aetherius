@@ -99,6 +99,32 @@ _substrate_secret = os.environ.get("SUBSTRATE_SECRET", "")
 
 api_app = FastAPI()
 
+# Build Phase 6f (docs/agentic-tool-platform-plan.md §5.2): the embeddable widget
+# (web/zacca-widget.js) runs on a LENDER'S OWN LOS page — a different origin — and
+# calls GET /v1/console/data from there, which a browser blocks by default without
+# CORS headers. Every /v1/console/* route already has no auth of any kind (no API
+# key, no session cookie — confirmed by reading every route above), so this widens
+# who can read data that was ALREADY publicly fetchable via curl/server-to-server,
+# not a new exposure; it does not touch or weaken anything auth-shaped because
+# nothing auth-shaped exists here yet. Origins are configurable via
+# ZACCA_WIDGET_ALLOWED_ORIGINS (comma-separated) specifically so a real pilot
+# deployment can scope this down to the lender's actual LOS domain — the "*" default
+# only matches this project's own stated "zero-friction first touch" demo mode (plan
+# §5), not a recommendation to ship a production pilot this open.
+from fastapi.middleware.cors import CORSMiddleware
+
+_widget_allowed_origins = [
+    origin.strip()
+    for origin in os.environ.get("ZACCA_WIDGET_ALLOWED_ORIGINS", "*").split(",")
+    if origin.strip()
+] or ["*"]
+api_app.add_middleware(
+    CORSMiddleware,
+    allow_origins=_widget_allowed_origins,
+    allow_methods=["GET", "POST"],
+    allow_headers=["*"],
+)
+
 @api_app.post("/substrate/heartbeat")
 async def _substrate_heartbeat(request: Request):
     try:
@@ -169,6 +195,18 @@ _CONSOLE_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web", 
 @api_app.get("/")
 async def _serve_console():
     return FileResponse(_CONSOLE_PATH, media_type="text/html")
+
+
+# Build Phase 6f: the embeddable widget (plan §5.2) — "drop into your own LOS with one
+# script tag". A lender's page does exactly that:
+#   <div id="zacca-panel"></div>
+#   <script src="https://<this-host>/widget/zacca-widget.js" data-target="zacca-panel"></script>
+_WIDGET_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web", "zacca-widget.js")
+
+
+@api_app.get("/widget/zacca-widget.js")
+async def _serve_widget_script():
+    return FileResponse(_WIDGET_PATH, media_type="application/javascript")
 
 
 @api_app.post("/v1/chat")
