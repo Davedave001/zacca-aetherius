@@ -687,6 +687,11 @@ def _compute_informal_commerce(inputs: _InformalCommerceInputs) -> dict[str, Any
                     }
                     for t in wa_transactions
                 ],
+                # Same binary "anything recognisable found at all" confidence
+                # WhatsAppExportConnector._fetch() itself computes — this call site
+                # runs the parse/extract functions directly rather than through the
+                # connector, so the value has to be computed here too, not inherited.
+                "confidence": 1.0 if messages else 0.0,
             }
         )
 
@@ -730,6 +735,13 @@ def _compute_informal_commerce(inputs: _InformalCommerceInputs) -> dict[str, Any
                     "vendor_name": invoice.vendor_name,
                     "amount": invoice_amount,
                     "date_recognised": invoice_date is not None,
+                    # Same continuous "fraction of lines structured" confidence
+                    # InvoiceExtractorConnector._fetch() itself computes — this call
+                    # site runs extract_invoice() directly rather than through the
+                    # connector, so the value has to be computed here too.
+                    "confidence": (
+                        round(invoice.lines_structured / invoice.lines_scanned, 4) if invoice.lines_scanned else 0.0
+                    ),
                 }
             )
         )
@@ -754,6 +766,11 @@ def _compute_informal_commerce(inputs: _InformalCommerceInputs) -> dict[str, Any
         restock_transactions, sales_revenue_total=velocity.revenue_total, as_of=inputs.as_of
     )
 
+    # Build Phase 6g: confidence as a first-class value on every one of this section's
+    # tools, not just the four raw sources above — the same binary "was there anything
+    # to compute over at all" measure `informal_commerce.tools`'s Tool wrappers already
+    # use (SalesVelocityTool etc.), computed inline here since this call site invokes
+    # the bare functions directly rather than through those wrappers.
     return {
         "as_of": inputs.as_of.isoformat(),
         "sources_provided": {
@@ -762,9 +779,9 @@ def _compute_informal_commerce(inputs: _InformalCommerceInputs) -> dict[str, Any
             "handwritten_ledger": inputs.ledger_text is not None,
             "chama_ledger": inputs.chama_text is not None,
         },
-        "velocity": asdict(velocity),
-        "inventory": asdict(inventory),
-        "concentration": asdict(concentration),
+        "velocity": {**asdict(velocity), "confidence": 1.0 if sales_transactions else 0.0},
+        "inventory": {**asdict(inventory), "confidence": 1.0 if restock_transactions else 0.0},
+        "concentration": {**asdict(concentration), "confidence": 1.0 if customer_transactions else 0.0},
         "whatsapp": whatsapp_summary,
         "handwritten_ledger": ledger_summary,
         "invoices": invoice_summaries or None,

@@ -166,7 +166,14 @@ just tracks status, same as every other Build Phase here.*
   at import time if `/data` is missing) — verified by careful reading plus
   `ast.parse` instead, a stated exception to the usual "run it" discipline. See the
   plan doc for the full trace.
-- [ ] 6g. UI refinements (confidence visual language, human-in-the-loop panel, one-click export, workflow notifications)
+- [~] 6g. UI refinements — [x] confidence as a first-class visual language: fixed a
+  real gap where two of four informal-commerce sources (WhatsApp, invoice) and all
+  three analytics tools had no confidence value computed at all; added a
+  `confidenceBadge()` three-band (high/medium/low) UI treatment using the same tone
+  colours severity flags already use, in every Informal Commerce Signal section
+  header. [ ] human-in-the-loop panel, [ ] one-click evidence export, [ ] workflow
+  notifications (needs a real webhook target to build honestly) — not started; see
+  the plan doc.
 
 ---
 

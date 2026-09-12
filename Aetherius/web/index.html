@@ -547,6 +547,28 @@
     font-size: 10px;
   }
 
+  /* Confidence as a first-class visual language (Build Phase 6g, plan §5) — standalone
+     colour, not nested inside a .tone-* flag-card the way .badge-primary is, since a
+     confidence badge sits in a section header next to a metric, not inside a flag. */
+  .badge-confidence {
+    font-weight: 700;
+  }
+  .badge-confidence.conf-high {
+    color: var(--success);
+    border-color: rgba(34, 197, 94, 0.35);
+    background: var(--success-dim);
+  }
+  .badge-confidence.conf-medium {
+    color: var(--warning);
+    border-color: rgba(245, 165, 36, 0.35);
+    background: var(--warning-dim);
+  }
+  .badge-confidence.conf-low {
+    color: var(--danger);
+    border-color: rgba(239, 68, 68, 0.35);
+    background: var(--danger-dim);
+  }
+
   .flag-foot {
     display: flex;
     align-items: center;
@@ -2429,6 +2451,19 @@
     return m ? `Contact ${m[1]}` : token;
   }
 
+  // Confidence as a first-class visual language (Build Phase 6g, plan §5) — the same
+  // visual weight severity already gets, not a footnote. Thresholds match nothing
+  // computed elsewhere in this codebase (no wedge currently gates on a specific cutoff
+  // here) — chosen as a plain, three-band reading: >=0.8 "solid enough to trust at a
+  // glance", <0.5 "read the underlying record before relying on this", else "usable
+  // but worth a second look".
+  function confidenceBadge(value) {
+    if (value === null || value === undefined) return "";
+    const pct = Math.round(value * 100);
+    const band = value >= 0.8 ? "high" : value >= 0.5 ? "medium" : "low";
+    return `<span class="badge badge-confidence conf-${band}">confidence ${pct}%</span>`;
+  }
+
   function renderInformalCommercePage(data) {
     const container = document.getElementById("informal-content");
     const ic = data.informal_commerce;
@@ -2442,17 +2477,21 @@
     const inv = ic.inventory;
     const conc = ic.concentration;
 
+    const avgInvoiceConfidence = ic.invoices && ic.invoices.length
+      ? ic.invoices.reduce((sum, i) => sum + i.confidence, 0) / ic.invoices.length
+      : null;
+
     const sourcesHtml = `
       <h3 class="section-label">Records provided <span class="badge mono">as of ${ic.as_of}</span></h3>
       <div class="context-list">
-        <div class="details-row"><div class="cell-label">WhatsApp export</div><div class="cell-value">${ic.sources_provided.whatsapp_export ? "provided" : "not provided"}</div></div>
-        <div class="details-row"><div class="cell-label">Invoices</div><div class="cell-value">${ic.sources_provided.invoice_count} provided</div></div>
-        <div class="details-row"><div class="cell-label">Handwritten ledger</div><div class="cell-value">${ic.sources_provided.handwritten_ledger ? "provided" : "not provided"}</div></div>
-        <div class="details-row"><div class="cell-label">Chama/SACCO ledger</div><div class="cell-value">${ic.sources_provided.chama_ledger ? "provided" : "not provided"}</div></div>
+        <div class="details-row"><div class="cell-label">WhatsApp export</div><div class="cell-value">${ic.sources_provided.whatsapp_export ? "provided" : "not provided"} ${ic.whatsapp ? confidenceBadge(ic.whatsapp.confidence) : ""}</div></div>
+        <div class="details-row"><div class="cell-label">Invoices</div><div class="cell-value">${ic.sources_provided.invoice_count} provided ${avgInvoiceConfidence !== null ? confidenceBadge(avgInvoiceConfidence) : ""}</div></div>
+        <div class="details-row"><div class="cell-label">Handwritten ledger</div><div class="cell-value">${ic.sources_provided.handwritten_ledger ? "provided" : "not provided"} ${ic.handwritten_ledger ? confidenceBadge(ic.handwritten_ledger.confidence) : ""}</div></div>
+        <div class="details-row"><div class="cell-label">Chama/SACCO ledger</div><div class="cell-value">${ic.sources_provided.chama_ledger ? "provided" : "not provided"} ${ic.chama ? confidenceBadge(ic.chama.confidence) : ""}</div></div>
       </div>`;
 
     const velocityHtml = `
-      <h3 class="section-label">Sales velocity</h3>
+      <h3 class="section-label">Sales velocity ${confidenceBadge(v.confidence)}</h3>
       <p class="body-text">Derived from income-classified WhatsApp/ledger transactions — feeds a livelihood activity's expected monthly contribution as evidence instead of a lender's hand-entered estimate.</p>
       <div class="metrics-grid-4">
         <div class="metric-tile"><div class="metric-label">Transactions</div><div class="metric-value">${v.transaction_count}</div></div>
@@ -2462,7 +2501,7 @@
       </div>`;
 
     const inventoryHtml = `
-      <h3 class="section-label">Stock movement <span class="badge mono">proxy, not a turnover ratio</span></h3>
+      <h3 class="section-label">Stock movement <span class="badge mono">proxy, not a turnover ratio</span> ${confidenceBadge(inv.confidence)}</h3>
       <p class="body-text">A textbook inventory-turnover ratio needs a stock valuation these records don't provide — this is a labelled sales-to-restock-spend proxy instead, never presented as the accounting ratio itself.</p>
       <div class="metrics-grid-4">
         <div class="metric-tile"><div class="metric-label">Restocks observed</div><div class="metric-value">${inv.restock_count}</div></div>
@@ -2472,7 +2511,7 @@
       </div>`;
 
     const concentrationHtml = `
-      <h3 class="section-label">Customer concentration</h3>
+      <h3 class="section-label">Customer concentration ${confidenceBadge(conc.confidence)}</h3>
       <p class="body-text">A fragility signal, not a score — heavy reliance on one repeat customer is a real risk factor worth an underwriter's attention.</p>
       <div class="metrics-grid-4">
         <div class="metric-tile"><div class="metric-label">Distinct customers</div><div class="metric-value">${conc.distinct_customers}</div></div>
@@ -2483,7 +2522,7 @@
 
     const chamaHtml = ic.chama
       ? `
-      <h3 class="section-label">Chama/SACCO contribution consistency <span class="badge mono">${ic.chama.n_meetings} meeting(s)</span></h3>
+      <h3 class="section-label">Chama/SACCO contribution consistency <span class="badge mono">${ic.chama.n_meetings} meeting(s)</span> ${confidenceBadge(ic.chama.confidence)}</h3>
       <p class="body-text">The positive counterpart to the cascade-risk wedge's guarantor exposure — a member's own group-savings discipline, never a credit score.</p>
       <div class="context-list">
         ${ic.chama.member_consistency

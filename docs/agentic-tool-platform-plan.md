@@ -477,8 +477,40 @@ Dependency-ordered; each item ships with its own test suite before being trusted
   session's earlier stray-file notes), so the edit was verified by careful reading
   plus `ast.parse` for a syntax check, a deliberate, stated exception to this
   project's normal "run it, don't just read it" verification discipline.
-- [ ] **6g. UI refinements** (§5 design principles) — confidence visual language,
-  human-in-the-loop panel, one-click export, workflow notifications.
+- [~] **6g. UI refinements** (§5 design principles) — staged individually, matching
+  6c's own precedent.
+  - [x] **Confidence as a first-class visual language** — closed a real inconsistency
+    while building it: `Aetherius/console_data.py`'s `_compute_informal_commerce`
+    calls the WhatsApp/handwritten-ledger/invoice/chama parse functions directly
+    rather than through their connectors, so it has to compute each source's own
+    confidence itself rather than inherit it from `ReadOnlyConnector._fetch()` — the
+    handwritten-ledger and chama sections already did this (Build Phase 6d), but the
+    WhatsApp and invoice sections silently didn't, an oversight caught by re-reading
+    the function while designing this UI, not by a bug report. Fixed by adding the
+    SAME confidence calculation each connector's own `_fetch()` uses (WhatsApp:
+    binary "anything found"; invoice: `lines_structured / lines_scanned`) at this call
+    site too, plus a NEW confidence value for the three analytics tools themselves
+    (`velocity`/`inventory`/`concentration`, which had none at all before — the same
+    "was there anything to compute over" measure `informal_commerce.tools`'s Tool
+    wrappers already use, computed inline here since this call site invokes the bare
+    functions rather than through those wrappers, to avoid a wasteful dict round-trip).
+    UI: a new `confidenceBadge(value)` helper (`Aetherius/web/index.html`) — three
+    bands (>=0.8 high/success, >=0.5 medium/warning, else low/danger) using the SAME
+    tone colours severity flags already use, so confidence gets equal visual weight,
+    not a footnote — placed in every Informal Commerce Signal section header and next
+    to each source's provided/not-provided row. Verified with the same Node `vm`
+    discipline as every other UI change: the real `build_console_data()` payload (all
+    four sources at 100% confidence for the bundled example), a synthetic
+    zero-confidence payload (renders the low/danger band), and the three raw badge
+    thresholds (0.95/0.65/0.2/`null`) checked directly.
+  - [ ] **Human-in-the-loop panel** — a structurally separate "Underwriter decision"
+    field next to (never merged into) the evidence panels, per §5's own explicit
+    design principle. Not started.
+  - [ ] **One-click evidence export** — using the existing PROV-O trail
+    (`audit/decision_graph.py`). Not started.
+  - [ ] **Workflow-native notifications** (Slack/Teams/email deep-linking) — not
+    started; genuinely needs a real webhook target to build against honestly, unlike
+    the other three sub-items.
 
 ## 8. Open questions — decisions needed before building, not engineering guesses
 
