@@ -166,7 +166,7 @@ just tracks status, same as every other Build Phase here.*
   at import time if `/data` is missing) — verified by careful reading plus
   `ast.parse` instead, a stated exception to the usual "run it" discipline. See the
   plan doc for the full trace.
-- [~] 6g. UI refinements — [x] confidence as a first-class visual language: fixed a
+- [x] 6g. UI refinements — [x] confidence as a first-class visual language: fixed a
   real gap where two of four informal-commerce sources (WhatsApp, invoice) and all
   three analytics tools had no confidence value computed at all; added a
   `confidenceBadge()` three-band (high/medium/low) UI treatment using the same tone
@@ -181,8 +181,20 @@ just tracks status, same as every other Build Phase here.*
   `audit.prov_export.to_prov_o()`. Three new routes (`POST/GET /v1/console/decision`,
   `GET /v1/console/evidence/export` — a real file download). UI: a second, sibling
   `.panel` on the Contradictions tab — genuinely separate in the DOM, not just styled
-  differently. [ ] workflow notifications (needs a real webhook target to build
-  honestly) — not started; see the plan doc for the full trace.
+  differently. [x] workflow notifications — new `src/zacca_dcs/notifications/
+  webhook.py` (stdlib-only HTTP, no new dependency; Slack/Teams/generic payloads,
+  real retry/timeout), tested against a REAL local HTTP server (not a mocked
+  `urlopen`) — a real bug in the test harness itself (a stale closure over a
+  reassigned list) was caught and fixed this way. Wired into the Underwriter
+  Decision panel: an "escalate" decision fires a best-effort notification if
+  `ZACCA_NOTIFICATION_WEBHOOK_URL` is configured, never blocking the decision
+  recording itself. The deep-link half of this required a genuinely new console
+  capability — URL-hash tab routing (`setActiveTab`/`applyTabFromHash` in
+  `index.html`) — so `#contradictions`-style links actually open that tab instead of
+  landing on the homepage, which was true of every prior "deep link" in this plan
+  before this pass. **Build Phase 6's full plan (§7, 6a–6g) is now complete.** See the
+  plan doc for the full trace, including which §8 open questions got sidestepped by
+  building every option rather than actually resolved by pilot-lender feedback.
 
 ---
 

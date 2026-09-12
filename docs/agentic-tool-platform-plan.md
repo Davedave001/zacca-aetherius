@@ -477,8 +477,8 @@ Dependency-ordered; each item ships with its own test suite before being trusted
   session's earlier stray-file notes), so the edit was verified by careful reading
   plus `ast.parse` for a syntax check, a deliberate, stated exception to this
   project's normal "run it, don't just read it" verification discipline.
-- [~] **6g. UI refinements** (§5 design principles) — staged individually, matching
-  6c's own precedent.
+- [x] **6g. UI refinements** (§5 design principles) — staged individually, matching
+  6c's own precedent; all four sub-items done.
   - [x] **Confidence as a first-class visual language** — closed a real inconsistency
     while building it: `Aetherius/console_data.py`'s `_compute_informal_commerce`
     calls the WhatsApp/handwritten-ledger/invoice/chama parse functions directly
@@ -542,19 +542,91 @@ Dependency-ordered; each item ships with its own test suite before being trusted
     `app.py`'s own edits verified by reading plus `ast.parse` only, the same stated
     exception as 6f's CORS change, for the same reason (the file's own destructive
     import-time side effects).
-  - [ ] **Workflow-native notifications** (Slack/Teams/email deep-linking) — not
-    started; genuinely needs a real webhook target to build against honestly, unlike
-    the other three sub-items.
+  - [x] **Workflow-native notifications** (Slack/Teams deep-linking) — resolved the
+    "needs a real webhook target to build against honestly" concern by testing
+    against a REAL local HTTP server (stdlib `http.server`, loopback, an OS-assigned
+    port) rather than a mocked `urlopen` — genuine network I/O, the same "verify by
+    running" discipline as everything else this session, without needing live Slack/
+    Teams credentials to do it honestly. New `src/zacca_dcs/notifications/webhook.py`
+    — stdlib-only HTTP (`urllib.request`, no new dependency, the same practice
+    `governance/consent_store.py`'s own docstring states for its SQLite choice) with
+    real retry/timeout handling and three payload formats: Slack (incoming-webhook
+    `{"text": ...}` with a `<url|label>` mrkdwn deep link), Teams (`MessageCard` with
+    an `OpenUri` action), and `"generic"` (a plain `{"text", "deep_link"}` body for a
+    lender's own custom receiver). **A real bug caught by that real server, not a
+    logic error visible from reading the code**: the first draft of the retry test
+    reassigned `server._responses = [...]` after construction to script a
+    failure-then-success sequence, but the request handler had captured the ORIGINAL
+    list object in its closure at `__init__` time — reassigning the attribute
+    afterward silently had no effect on already-running requests, so the "retries
+    then succeeds" test recorded only one request and no error, and the
+    "raises after exhausting retries" test didn't raise at all. Fixed by constructing
+    a fresh server with its `responses` sequence supplied up front instead of mutating
+    it after the fact — a test-harness bug, not a bug in `webhook.py` itself, but one
+    that would have made a real retry-logic regression invisible had it shipped
+    unnoticed. 10 new tests (payload shapes, real delivery, retry-then-succeed,
+    exhausted-retries failure, unreachable host, end-to-end `notify_escalation`,
+    unknown-platform rejection).
+
+    Wired into the ONE place in this codebase that can actually fire it today: an
+    "escalate" decision on the Contradictions tab's Underwriter Decision panel (the
+    prior sub-item) calls a new `_notify_escalation_if_configured()` in
+    `Aetherius/console_data.py` — silent (not an error) when
+    `ZACCA_NOTIFICATION_WEBHOOK_URL` isn't set (the default; recording a decision
+    never requires this), and best-effort when it is: a failed notification is logged
+    and never unwinds into the caller, since the decision is already durably written
+    to disk by the time the notification attempt runs — a Slack outage must never
+    look like a lost decision. Deliberately NOT wired into `core.agent.Agent.run()`'s
+    own `HUMAN_REVIEW` escalation path (§0's internal agent loop) — nothing in this
+    deployment currently drives a case through that loop, so a hook there would be
+    unexercised scaffolding rather than a real integration; stated as a natural next
+    addition if/when the agent loop is wired into a live deployment, not silently
+    skipped.
+
+    The OTHER half of "deep-linking back to the relevant view" — the link has to
+    actually resolve to something — required a genuinely new console capability that
+    didn't exist before this pass: URL-hash tab routing. `Aetherius/web/index.html`'s
+    `setActiveTab()` now reflects the active tab into `location.hash` via
+    `history.replaceState` (chosen specifically over `location.hash =` to avoid
+    spamming browser history on every tab click), and a new `applyTabFromHash()` runs
+    on load and on `hashchange` to open whatever tab a link names — silently falling
+    back to the page's own static default for an unrecognised or empty hash, rather
+    than guessing. `https://<console-host>/#contradictions` now genuinely opens
+    directly to that tab; before this pass every deep link in this plan's §5 wording
+    would have landed on the homepage regardless of which tab it named. Verified with
+    the same Node `vm` discipline: both directions (`setActiveTab` → hash,
+    hash → `setActiveTab`), the `"chat"` special case (which reassigns the local `tab`
+    variable to `"queue"` for view-switching purposes but must keep its OWN distinct
+    hash, not collapse into `"#queue"`), and an unrecognised hash being silently
+    ignored.
+
+**§7's build order is now complete end to end (6a through 6g).** The three §8
+questions below were never actually forced to a decision by real pilot-lender
+feedback — see each one's own note on what got built instead and why that isn't the
+same thing as the question being resolved.
 
 ## 8. Open questions — decisions needed before building, not engineering guesses
 
 - Which informal-source connector should actually go first: WhatsApp, invoice,
   handwritten ledger, or chama ledger? (Plan above guesses WhatsApp on prevalence: worth
-  confirming against real pilot-lender demand.)
+  confirming against real pilot-lender demand.) **What got built**: all four, staged
+  individually across 6c — the "which first" question stopped mattering once building
+  each one turned out to take about the same effort; still open which one a REAL pilot
+  lender would actually supply first.
 - MCP, OpenAI function-calling, or both, for the first external adapter? Depends on
-  which lenders/partners are actually building copilots today.
+  which lenders/partners are actually building copilots today. **What got built**:
+  both (6e) — MCP first, then a unified OpenAI-style/generic-REST endpoint pair, since
+  building the second turned out to mostly reuse the first's underlying `Tool`
+  objects. Still genuinely unknown which one any given pilot partner's own copilot
+  stack actually needs.
 - Embeddable widget: iframe vs. web component — depends on the target LOS platforms
   pilot lenders actually run, which isn't known without a specific pilot engagement.
+  **What got built**: neither, strictly — a plain `<script>` tag that injects scoped
+  CSS and DOM directly into the host page (6f), sidestepping the iframe-vs-web-
+  component choice entirely rather than answering it. That works for a lender willing
+  to trust a third-party script running in their own page's context; an iframe would
+  be the safer default for a lender who isn't, which is exactly the kind of
+  requirement only a real pilot engagement would surface.
 
 ## 9. Explicit non-goals
 

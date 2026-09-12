@@ -34,6 +34,7 @@ from zacca_dcs.audit.prov_export import to_prov_o
 from zacca_dcs.governance.consent import require_consent
 from zacca_dcs.governance.consent_store import ConsentStore
 from zacca_dcs.governance.pii import redact
+from zacca_dcs.notifications.webhook import NotificationError, notify_escalation
 from zacca_dcs.informal_commerce.concentration import compute_customer_concentration
 from zacca_dcs.informal_commerce.inventory import compute_restock_activity
 from zacca_dcs.informal_commerce.velocity import compute_sales_velocity
@@ -980,7 +981,39 @@ def record_underwriter_decision(*, decision: str, notes: str = "") -> dict[str, 
     os.makedirs(os.path.dirname(_DECISION_PATH), exist_ok=True)
     with open(_DECISION_PATH, "w", encoding="utf-8") as f:
         json.dump(record, f)
+
+    if decision == "escalate":
+        _notify_escalation_if_configured(record)
+
     return record
+
+
+def _notify_escalation_if_configured(record: dict[str, Any]) -> None:
+    """Workflow-native notification (Build Phase 6g, plan §5) — "instead of relying
+    on underwriters to poll a dashboard." Best-effort only: a lender who hasn't set
+    `ZACCA_NOTIFICATION_WEBHOOK_URL` gets no notification (not an error, silence is
+    the correct behaviour for "not configured"), and a lender who HAS set it still
+    never has a failed notification break the decision recording that triggered it —
+    the decision is already durably written to disk by the time this runs; a Slack
+    outage is not a reason to lose an underwriter's actual decision.
+    """
+    webhook_url = os.environ.get("ZACCA_NOTIFICATION_WEBHOOK_URL", "")
+    if not webhook_url:
+        return
+    platform = os.environ.get("ZACCA_NOTIFICATION_PLATFORM", "generic")
+    console_base_url = os.environ.get("ZACCA_CONSOLE_BASE_URL", "")
+    deep_link = f"{console_base_url}#contradictions" if console_base_url else None
+
+    text = "A Zacca case was escalated for review."
+    if record.get("notes"):
+        text += f' Underwriter notes: "{record["notes"]}"'
+
+    try:
+        notify_escalation(webhook_url=webhook_url, platform=platform, text=text, deep_link=deep_link)
+    except (NotificationError, ValueError) as e:
+        # Logged, not raised — see the docstring above on why a failed notification
+        # must never unwind into the caller and appear to fail the decision itself.
+        print(f"[console_data] escalation notification failed: {e}")
 
 
 def get_underwriter_decision() -> dict[str, Any] | None:

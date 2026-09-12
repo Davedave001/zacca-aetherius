@@ -1551,6 +1551,18 @@
   };
 
   function setActiveTab(tab) {
+    // Build Phase 6g: reflect the active tab in the URL hash so a workflow
+    // notification (Slack/Teams) can deep-link straight back to this exact view
+    // instead of just the console's homepage, per plan §5. replaceState (not
+    // location.hash=) so navigating tabs doesn't spam browser history. Captured
+    // before the "chat" special-case below reassigns the local `tab` variable to
+    // "queue" — #chat is still a valid, distinct link target (opens Queue + focuses
+    // the chat input), so it must keep its own hash, not collapse into "#queue".
+    const hashTab = tab;
+    if (location.hash.slice(1) !== hashTab) {
+      history.replaceState(null, "", "#" + hashTab);
+    }
+
     document.querySelectorAll("[data-tab]").forEach((el) => {
       el.classList.toggle("active", el.getAttribute("data-tab") === tab);
     });
@@ -1580,6 +1592,18 @@
     } else {
       placeholder.style.display = "block";
       placeholder.querySelector(".placeholder-title").textContent = TAB_LABELS[tab] || tab;
+    }
+  }
+
+  // The other half of the deep-link: on load (and on back/forward or a link clicked
+  // while this console is already open), read the URL hash and open that tab instead
+  // of always defaulting to Queue. Only a known tab name is honoured — an unrecognised
+  // or empty hash silently falls back to the page's own static default (Queue),
+  // rather than guessing.
+  function applyTabFromHash() {
+    const requested = (location.hash || "").replace(/^#/, "");
+    if (requested && (requested in TAB_LABELS || requested === "chat")) {
+      setActiveTab(requested);
     }
   }
 
@@ -2865,6 +2889,9 @@
     loadDecision();
     document.getElementById("decision-form").addEventListener("submit", handleRecordDecision);
     document.getElementById("export-evidence-btn").addEventListener("click", handleExportEvidence);
+
+    applyTabFromHash();
+    window.addEventListener("hashchange", applyTabFromHash);
 
     // Sync the toggle's label/icon with whatever the early inline <script> (before
     // first paint) already applied from localStorage — the static markup always
