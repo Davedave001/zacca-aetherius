@@ -128,8 +128,16 @@ just tracks status, same as every other Build Phase here.*
   four 6c connectors (consent-gated, same `ReadOnlyConnector.retrieve()` path) plus the
   three analytics tools; caught and fixed a real bug where a bare `ConsentError` was
   silently hidden by the MCP SDK's own crash-handling instead of reaching the calling
-  agent as an explained refusal. [ ] OpenAI-style function-calling adapter and the
-  wedge tools (fraud_ring/cascade_risk/contradiction) not yet added — see the plan doc.
+  agent as an explained refusal. [x] `Tool` wrappers for the four 6c connectors
+  (`src/zacca_dcs/retrieval/connectors/informal_sources/tools.py`, 6 tests) and an
+  OpenAI-style/generic-REST adapter unified into one `GET /v1/tools` +
+  `POST /v1/tools/call` pair on the existing hosted API (`deployment/api/app.py`,
+  `deployment/tools_registry.py`, 8 tests) — `/v1/tools` is already the OpenAI
+  function-calling `tools=[...]` shape, so one endpoint pair serves both roles the plan
+  names separately, stated as a deliberate consolidation. [ ] wedge tools
+  (fraud_ring/cascade_risk/contradiction) not yet added to either external adapter —
+  see the plan doc for the full trace, including a narrow mypy finding documented
+  inline rather than silently suppressed.
 - [ ] 6f. Embeddable widget packaging
 - [ ] 6g. UI refinements (confidence visual language, human-in-the-loop panel, one-click export, workflow notifications)
 

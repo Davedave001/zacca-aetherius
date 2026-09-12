@@ -320,9 +320,9 @@ Dependency-ordered; each item ships with its own test suite before being trusted
     other UI change this session. Consent: `informal_commerce` added to
     `_SECTION_NAMES` (so it's covered by the demo-consent seed and by
     `require_consent`) and to the Admin tab's consent-grant scope checkboxes.
-- [~] **6e. External tool packaging** (§4) — MCP server first pass done; the
-  OpenAI-style function-calling adapter and the wedge tools (fraud_ring/cascade_risk/
-  contradiction) are the next additions, not yet built.
+- [~] **6e. External tool packaging** (§4) — MCP server and the OpenAI-style/generic-
+  REST adapter both done; the wedge tools (fraud_ring/cascade_risk/contradiction) are
+  the next addition, not yet built.
   - [x] **Agent-callable `Tool` wrappers for the 6d analytics**
     (`src/zacca_dcs/informal_commerce/tools.py`) — `velocity.py`/`inventory.py`/
     `concentration.py` were plain functions with no `Tool`-shaped interface at all
@@ -360,8 +360,43 @@ Dependency-ordered; each item ships with its own test suite before being trusted
     `UnexpectedToolError`, and that the original message text survives. 6 new tests
     (skipped cleanly via `pytest.importorskip("mcp")` if the extra isn't installed) using
     plain `asyncio.run()` rather than adding a `pytest-asyncio` dependency for a few
-    lines of async-calling need. Full suite at 322; `mcp` added as a new
-    `pip install -e ".[mcp]"` extra in `pyproject.toml`.
+    lines of async-calling need. `mcp` added as a new `pip install -e ".[mcp]"` extra in
+    `pyproject.toml` (and `make install` now installs it, so its tests run instead of
+    silently skipping in a fresh dev setup).
+  - [x] **Tool wrappers for the four 6c connectors**
+    (`src/zacca_dcs/retrieval/connectors/informal_sources/tools.py`) —
+    `WhatsAppExportTool`/`InvoiceExtractionTool`/`HandwrittenLedgerTool`/
+    `ChamaLedgerTool`, the same `Tool` protocol `informal_commerce/tools.py` already
+    uses for the analytics side of this family. Not a `ConnectorTool` (that adapter
+    assumes a connector pre-configured at construction; here `raw_text` and the
+    ledger/chama year are call-time arguments, a different upload each call), so each
+    wrapper constructs its connector fresh inside `__call__`. Consent enforced through
+    the connector's own `retrieve()`, uncaught on failure — the same behaviour
+    `aetherius/tools.py`'s existing tools already have. 6 new tests.
+  - [x] **OpenAI-style function-calling schema + generic REST fallback, unified**
+    (`src/zacca_dcs/deployment/tools_registry.py`'s `build_informal_commerce_registry()`,
+    wired into `deployment/api/app.py`'s `GET /v1/tools` and `POST /v1/tools/call`) —
+    the plan's §4 list names these as two separate adapters, but `/v1/tools`'s response
+    IS already `core.tools.ToolRegistry.specs()`'s OpenAI `tools=[...]` shape, so it
+    serves both roles at once rather than standing up two functionally identical
+    endpoints just to check each box separately, stated here plainly as a deliberate
+    consolidation, not a shortcut. `create_app()` gained an injectable `consent_store`
+    parameter (mirroring `create_server()`'s own pattern) specifically so tests never
+    touch the real default `consent_store.sqlite3` path — the exact stray-file pitfall
+    this session hit twice earlier with ad-hoc verification scripts, this time avoided
+    by construction rather than by remembering to clean up afterward. `ConsentError` →
+    HTTP 403 with the original message (the same fix applied to the MCP server, now
+    applied here too, since `Agent.run`/the internal loop is not this route's caller and
+    a bare exception would otherwise become an unhelpful 500); unknown tool name → 404;
+    bad arguments → 422. A real, narrow mypy finding surfaced by this pass (documented
+    inline in `tools_registry.py`, not silently suppressed): a `Tool` implementation
+    narrowing `__call__(**kwargs: Any)` to specific keyword-only parameters — exactly
+    what every `Tool` in this codebase already does — reads as a structural-typing
+    violation under strict mypy the moment one is actually registered into a
+    `ToolRegistry`, which nothing had done under `mypy --strict` before this file. 8 new
+    tests (2 for the registry builder, 6 for the routes). Full suite at 336; lint and
+    mypy both confirmed at their pre-existing baseline count (verified via
+    `git stash`/re-run, not assumed) — zero new findings beyond the one documented above.
 - [ ] **6f. Embeddable widget packaging** (§5.2) — depends on 6e's API surface being
   stable.
 - [ ] **6g. UI refinements** (§5 design principles) — confidence visual language,

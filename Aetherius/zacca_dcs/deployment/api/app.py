@@ -12,6 +12,14 @@ wrapper's real per-lender integration work, not this thin exposure of Phases 0-3
 Requires the `api` extra: `pip install -e ".[api]"`. Importing this module does NOT
 require fastapi — only `create_app()` does — so the response builders below (and the
 rest of the package) stay usable without the extra installed.
+
+Build Phase 6e adds `/v1/tools` and `/v1/tools/call`: the SAME seven Informal Commerce
+Signal tools `deployment/mcp/server.py` exposes over MCP, reachable here over plain
+HTTP. `/v1/tools`'s response is already the OpenAI function-calling `tools=[...]`
+shape (`core.tools.ToolRegistry.specs()`) — deliberately serving BOTH halves of plan
+§4's remaining adapter list (an OpenAI-style function-calling schema, and a generic
+REST/webhook fallback) with one endpoint pair rather than building two functionally
+identical ones just to name-check each bullet separately.
 """
 
 from __future__ import annotations
@@ -22,10 +30,17 @@ from typing import Any
 from pydantic import BaseModel
 
 from zacca_dcs.audit.decision_graph import DecisionGraph
+from zacca_dcs.deployment.tools_registry import build_informal_commerce_registry
+from zacca_dcs.governance.consent import ConsentError
+from zacca_dcs.governance.consent_store import ConsentStore
 from zacca_dcs.portfolio_risk.macro import macro_adjusted_pd
 from zacca_dcs.portfolio_risk.schema import MacroIndicators, PortfolioAssumptions
 from zacca_dcs.portfolio_risk.simulation import simulate_portfolio_losses
-from zacca_dcs.wedges.cascade_risk.cascade_sim import capital_readiness, most_fragile, simulate_default
+from zacca_dcs.wedges.cascade_risk.cascade_sim import (
+    capital_readiness,
+    most_fragile,
+    simulate_default,
+)
 from zacca_dcs.wedges.cascade_risk.guarantor_graph import GuarantorGraph
 from zacca_dcs.wedges.cascade_risk.schema import GuarantorLink, Loan, Member
 from zacca_dcs.wedges.contradiction.detector import detect as detect_contradiction
@@ -36,6 +51,11 @@ from zacca_dcs.wedges.contradiction.schema import (
 )
 from zacca_dcs.wedges.fraud_ring.graph import FraudRingGraph
 from zacca_dcs.wedges.fraud_ring.schema import Application, LinkageSignal
+
+
+class ToolCallRequest(BaseModel):
+    name: str
+    arguments: dict[str, Any] = {}
 
 
 class FraudRingRequest(BaseModel):
@@ -172,16 +192,28 @@ def _portfolio_risk_response(request: PortfolioRiskRequest) -> dict[str, Any]:
     }
 
 
-def create_app():  # -> FastAPI
-    """Application factory: the hosted API surface over Phases 0-3's wedges."""
+def create_app(*, consent_store: ConsentStore | None = None):  # -> FastAPI
+    """Application factory: the hosted API surface over Phases 0-3's wedges, plus the
+    Build Phase 6e tool-calling routes (`/v1/tools`, `/v1/tools/call`).
+
+    `consent_store` defaults to `ConsentStore()` (its own relative-path default) —
+    injectable so a caller (or a test) can point it at a specific database instead,
+    the same pattern `deployment/mcp/server.py`'s `create_server()` uses. Constructing
+    a `ConsentStore` does no I/O (see its own docstring), so this default is safe even
+    when nothing ever calls a `/v1/tools/call` route that needs a real connection.
+    """
     try:
-        from fastapi import FastAPI
+        from fastapi import FastAPI, HTTPException
     except ImportError as exc:
         raise ImportError(
             'fastapi is required for the hosted-mode API. Install with `pip install -e ".[api]"`.'
         ) from exc
 
     app = FastAPI(title="Zacca-DCS", version="0.0.0")
+
+    # One registry per app instance (not per-request) — the same "adapter, not engine"
+    # tools deployment/mcp/server.py exposes over MCP, here over plain HTTP.
+    tools_registry = build_informal_commerce_registry(consent_store or ConsentStore())
 
     @app.get("/healthz")
     def healthz() -> dict[str, str]:
@@ -202,5 +234,43 @@ def create_app():  # -> FastAPI
     @app.post("/v1/portfolio-risk/simulate")
     def portfolio_risk_simulate(request: PortfolioRiskRequest) -> dict[str, Any]:
         return _portfolio_risk_response(request)
+
+    @app.get("/v1/tools")
+    def list_tools() -> list[dict[str, Any]]:
+        """OpenAI function-calling `tools=[...]` shape — pass this straight into an
+        OpenAI-compatible chat completion call, or use it as a generic tool-discovery
+        response for any other copilot integration."""
+        return tools_registry.specs()
+
+    @app.post("/v1/tools/call")
+    def call_tool(request: ToolCallRequest) -> dict[str, Any]:
+        try:
+            tool = tools_registry.get(request.name)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+        try:
+            result = tool(**request.arguments)
+        except ConsentError as exc:
+            # Same discipline governance/consent.py itself states: "every refusal
+            # names its reason" — the 403 body carries that reason, not a generic
+            # "forbidden", the same fix deployment/mcp/server.py's _retrieve() applies
+            # for its own transport.
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        except TypeError as exc:
+            raise HTTPException(status_code=422, detail=f"invalid arguments for tool {request.name!r}: {exc}") from exc
+
+        audit = DecisionGraph()
+        audit.record_decision(
+            "tool_call",
+            {"tool": request.name, "source": result.source, "confidence": result.confidence},
+        )
+        return {
+            "payload": result.payload,
+            "confidence": result.confidence,
+            "source": result.source,
+            "metadata": result.metadata,
+            "audit_trail_id": audit.content_hash(),
+        }
 
     return app
