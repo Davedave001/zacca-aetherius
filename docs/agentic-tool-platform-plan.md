@@ -320,9 +320,9 @@ Dependency-ordered; each item ships with its own test suite before being trusted
     other UI change this session. Consent: `informal_commerce` added to
     `_SECTION_NAMES` (so it's covered by the demo-consent seed and by
     `require_consent`) and to the Admin tab's consent-grant scope checkboxes.
-- [~] **6e. External tool packaging** (§4) — MCP server and the OpenAI-style/generic-
-  REST adapter both done; the wedge tools (fraud_ring/cascade_risk/contradiction) are
-  the next addition, not yet built.
+- [x] **6e. External tool packaging** (§4) — MCP server, the OpenAI-style/generic-REST
+  adapter, and the wedge tools are all done; both external adapters now expose all ten
+  agent-callable tools this codebase has.
   - [x] **Agent-callable `Tool` wrappers for the 6d analytics**
     (`src/zacca_dcs/informal_commerce/tools.py`) — `velocity.py`/`inventory.py`/
     `concentration.py` were plain functions with no `Tool`-shaped interface at all
@@ -374,7 +374,7 @@ Dependency-ordered; each item ships with its own test suite before being trusted
     the connector's own `retrieve()`, uncaught on failure — the same behaviour
     `aetherius/tools.py`'s existing tools already have. 6 new tests.
   - [x] **OpenAI-style function-calling schema + generic REST fallback, unified**
-    (`src/zacca_dcs/deployment/tools_registry.py`'s `build_informal_commerce_registry()`,
+    (`src/zacca_dcs/deployment/tools_registry.py`'s `build_tool_registry()`,
     wired into `deployment/api/app.py`'s `GET /v1/tools` and `POST /v1/tools/call`) —
     the plan's §4 list names these as two separate adapters, but `/v1/tools`'s response
     IS already `core.tools.ToolRegistry.specs()`'s OpenAI `tools=[...]` shape, so it
@@ -394,9 +394,40 @@ Dependency-ordered; each item ships with its own test suite before being trusted
     what every `Tool` in this codebase already does — reads as a structural-typing
     violation under strict mypy the moment one is actually registered into a
     `ToolRegistry`, which nothing had done under `mypy --strict` before this file. 8 new
-    tests (2 for the registry builder, 6 for the routes). Full suite at 336; lint and
-    mypy both confirmed at their pre-existing baseline count (verified via
-    `git stash`/re-run, not assumed) — zero new findings beyond the one documented above.
+    tests (2 for the registry builder, 6 for the routes).
+  - [x] **Wedge tools — closing the stated gap** (`wedges/fraud_ring/tools.py`'s
+    `FraudRingTool`, `wedges/cascade_risk/tools.py`'s `CascadeRiskTool`,
+    `wedges/contradiction/tools.py`'s `ContradictionDetectionTool`) — the gap named
+    explicitly when 6e's first pass shipped ("the wedge tools aren't yet exposed on
+    either external adapter"), now closed on both. `FraudRingTool`/`CascadeRiskTool`
+    operate on a BATCH of already-lender-supplied application/member/loan/link records
+    (a relationship graph across many applicants, not one subject's raw retrieval) —
+    matching that exact shape, and enforcing no per-subject consent gate, the same
+    precedent `deployment/api/app.py`'s original `/v1/wedges/fraud-ring/detect` and
+    `/v1/wedges/cascade-risk/analyze` REST endpoints already set since Build Phase 4:
+    relationship structure over data the lender already owns and supplied directly, not
+    a read from an external raw source needing DPA/ODPC consent. `ContradictionDetectionTool`
+    is a NEW wrapper, not a reuse of `aetherius/tools.py`'s existing `ContradictionTool`
+    — that one takes a single `ConsentRecord` baked in at construction, fitting
+    `core.agent.Agent.run`'s one-task-one-applicant usage; the external adapters here
+    instead hold one long-lived registry serving many different applicants across many
+    calls, so this wrapper resolves consent per call from a shared `ConsentStore` +
+    `subject_pseudo_id`, the same shape every informal-source connector tool already
+    uses — both wrappers call the identical `wedges.contradiction.detector.detect`,
+    only the consent-resolution convention differs. `deployment/tools_registry.py`'s
+    builder renamed `build_informal_commerce_registry()` → `build_tool_registry()`
+    (ten tools now, not seven) since nothing outside this session had adopted the old
+    name yet; `deployment/mcp/server.py` gained matching `detect_fraud_ring`/
+    `analyze_cascade_risk`/`detect_contradiction` wrappers (its own server `name`
+    updated from `zacca-informal-commerce` to `zacca-dcs-tools` to reflect the wider
+    scope) reusing the SAME `ConsentError` → anticipated `ToolError` fix already applied
+    to the four connector tools. All three tool families verified end to end against
+    the real running MCP server and the real FastAPI `TestClient`, not just at the
+    Python-function level, before writing the corresponding pytest coverage — 17 new
+    tests split across `tests/phase3_wedges/` (the wrapper logic itself, 9 tests) and
+    the two adapters' existing test files (8 more). Full suite at 353; lint and mypy
+    both confirmed at their pre-existing baseline count (verified via `git stash`/
+    re-run, not assumed) — zero new findings.
 - [ ] **6f. Embeddable widget packaging** (§5.2) — depends on 6e's API surface being
   stable.
 - [ ] **6g. UI refinements** (§5 design principles) — confidence visual language,

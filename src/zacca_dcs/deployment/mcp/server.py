@@ -1,33 +1,37 @@
-"""MCP server exposing the Informal Commerce Signal tools externally (Build Phase 6e
-first pass, docs/agentic-tool-platform-plan.md §4).
+"""MCP server exposing every agent-callable tool this codebase has externally (Build
+Phase 6e, docs/agentic-tool-platform-plan.md §4).
 
 Applies the "adapter-not-engine" distribution pattern this plan borrowed from
 researching Spreedly directly (§2): a thin transport onto the Model Context Protocol,
 wrapping the SAME enforced path every internal caller already uses —
 `ReadOnlyConnector.retrieve()`'s consent gate for the four Build Phase 6c connectors,
 and the plain `Tool` contract (`core.tools.Tool`, `ToolResult`) for the Build Phase 6d
-analytics tools (`informal_commerce.tools`). This file adds no new business logic or
+analytics tools and the Build Phase 3 wedges. This file adds no new business logic or
 trust mechanism, only a transport — the stated trust principle from the plan still
 holds: whichever agent or channel surfaces Zacca's evidence, the lender remains the
 decision-maker of record.
 
-Scope, stated plainly rather than silently expanded: this first pass exposes the
-Informal Commerce Signal family only. The existing wedge tools
-(`aetherius/tools.py`'s `SignatureTool`/`AnalogyTool`/`ContradictionTool`) are already
-agent-callable internally via `core.tools.ToolRegistry` and are a natural next
-addition to this server — not included here to keep this pass reviewable, the same
-"stage it, don't silently expand" discipline Build Phase 6c used across its four
-connectors.
+Ten tools total: the four informal-source connectors, the three informal-commerce
+analytics tools (Build Phase 6e's first pass), and the three wedges — fraud_ring,
+cascade_risk, contradiction (closing the gap stated plainly when that first pass
+shipped: "the wedge tools aren't yet exposed on either external adapter"). The wedge
+wrappers live in each wedge's own package (`wedges/fraud_ring/tools.py`,
+`wedges/cascade_risk/tools.py`, `wedges/contradiction/tools.py`) and are reused here
+via `_result_to_dict`, the same as the informal-commerce analytics tools are.
 
-Consent: every informal-source connector call requires a `subject_pseudo_id`,
-looked up in a `governance.consent_store.ConsentStore` — the SAME store
-`Aetherius/console_data.py` already uses — and passed through `require_consent` inside
-`ReadOnlyConnector.retrieve()`. No separate, weaker check for this external transport;
-an unconsented subject gets a `ConsentError`, surfaced to the calling agent as a tool
-error, not silently swallowed. The three analytics tools take already-structured,
-non-PII-bearing `(date, amount)`/`(customer_id, amount)` rows (a caller is expected to
-have redacted any customer identifier already — see `informal_commerce/tools.py`'s own
-docstring), so they carry no consent requirement of their own.
+Consent: every informal-source connector call and `detect_contradiction` require a
+`subject_pseudo_id`, looked up in a `governance.consent_store.ConsentStore` — the SAME
+store `Aetherius/console_data.py` already uses — and passed through `require_consent`.
+No separate, weaker check for this external transport; an unconsented subject gets a
+`ConsentError`, surfaced to the calling agent as an anticipated tool error, not
+silently swallowed. `detect_fraud_ring`/`analyze_cascade_risk` enforce no per-subject
+consent gate, matching the precedent `deployment/api/app.py`'s original `/v1/wedges/*`
+REST endpoints already set: both operate on a batch of relationship data the lender
+already owns and supplies directly, not a read from an external raw source. The three
+analytics tools take already-structured, non-PII-bearing `(date, amount)`/
+`(customer_id, amount)` rows (a caller is expected to have redacted any customer
+identifier already — see `informal_commerce/tools.py`'s own docstring), so they carry
+no consent requirement of their own either.
 
 Requires the `mcp` extra: `pip install -e ".[mcp]"`. Importing this module does NOT
 require the `mcp` package — only `create_server()` does — the same "importable without
@@ -56,6 +60,9 @@ from zacca_dcs.retrieval.connectors.informal_sources.invoice_extractor import (
     InvoiceExtractorConnector,
 )
 from zacca_dcs.retrieval.connectors.informal_sources.whatsapp_export import WhatsAppExportConnector
+from zacca_dcs.wedges.cascade_risk.tools import CascadeRiskTool
+from zacca_dcs.wedges.contradiction.tools import ContradictionDetectionTool
+from zacca_dcs.wedges.fraud_ring.tools import FraudRingTool
 
 if TYPE_CHECKING:
     from mcp.server.mcpserver import MCPServer
@@ -104,14 +111,15 @@ def create_server(*, consent_store: ConsentStore | None = None) -> MCPServer:
         return _result_to_dict(result)
 
     server = MCPServer(
-        name="zacca-informal-commerce",
+        name="zacca-dcs-tools",
         instructions=(
             "Structures MSME informal-commerce records (WhatsApp exports, invoices, "
             "handwritten ledgers, chama/SACCO ledgers) into sales velocity, restock "
-            "activity, and customer-concentration signal for underwriter review. Every "
-            "tool returns a flag, a rate, or a descriptive statistic — never a credit "
-            "score, a PD, or an approve/deny decision. The lender remains the "
-            "decision-maker of record."
+            "activity, and customer-concentration signal, and runs the fraud-ring, "
+            "cascade-risk, and stated-vs-observed contradiction wedges, for underwriter "
+            "review. Every tool returns a flag, a rate, a graph, or a descriptive "
+            "statistic — never a credit score, a PD, or an approve/deny decision. The "
+            "lender remains the decision-maker of record."
         ),
     )
 
@@ -154,6 +162,9 @@ def create_server(*, consent_store: ConsentStore | None = None) -> MCPServer:
     _velocity_tool = SalesVelocityTool()
     _restock_tool = RestockActivityTool()
     _concentration_tool = CustomerConcentrationTool()
+    _fraud_ring_tool = FraudRingTool()
+    _cascade_risk_tool = CascadeRiskTool()
+    _contradiction_tool = ContradictionDetectionTool(consent_store=store)
 
     def compute_sales_velocity(
         *,
@@ -183,6 +194,62 @@ def create_server(*, consent_store: ConsentStore | None = None) -> MCPServer:
         """Compute repeat-customer rate and Herfindahl-Hirschman revenue concentration."""
         return _result_to_dict(_concentration_tool(transactions=transactions))
 
+    def detect_fraud_ring(
+        *,
+        applications: Annotated[list[dict[str, Any]], Field(description="Batch of loan applications.")],
+        signals: Annotated[list[dict[str, Any]], Field(description="Linkage signals (device/SIM/M-Pesa/etc) for those applications.")],
+        min_size: Annotated[int, Field(description="Minimum ring size to report.")] = 2,
+        min_shared_types: Annotated[int, Field(description="Minimum distinct signal types shared within a ring.")] = 1,
+        min_fanout_applicants: Annotated[
+            int, Field(description="Minimum distinct applicants sharing one identifier to count as a fan-out.")
+        ] = 3,
+    ) -> dict[str, Any]:
+        """Detect shared-identifier fraud rings and fan-outs across a batch of loan applications."""
+        return _result_to_dict(
+            _fraud_ring_tool(
+                applications=applications,
+                signals=signals,
+                min_size=min_size,
+                min_shared_types=min_shared_types,
+                min_fanout_applicants=min_fanout_applicants,
+            )
+        )
+
+    def analyze_cascade_risk(
+        *,
+        members: Annotated[list[dict[str, Any]], Field(description="Batch of SACCO/chama members.")],
+        loans: Annotated[list[dict[str, Any]], Field(description="Loans held by those members.")],
+        links: Annotated[list[dict[str, Any]], Field(description="Guarantor links between loans and members.")],
+        origin_member_id: Annotated[
+            str | None, Field(description="If given, also simulate this member's default cascading through their guarantors.")
+        ] = None,
+        top_k_fragile: Annotated[int, Field(description="How many of the most fragile members to report.")] = 5,
+    ) -> dict[str, Any]:
+        """Analyze guarantor-cascade exposure across a batch of SACCO/chama members, loans, and guarantor links."""
+        return _result_to_dict(
+            _cascade_risk_tool(
+                members=members, loans=loans, links=links, origin_member_id=origin_member_id, top_k_fragile=top_k_fragile
+            )
+        )
+
+    def detect_contradiction(
+        *,
+        subject_pseudo_id: Annotated[str, Field(description=_SUBJECT_DESC)],
+        stated: Annotated[dict[str, Any], Field(description="The applicant's stated application fields.")],
+        observed: Annotated[dict[str, Any], Field(description="Observed behaviour for the same applicant.")],
+        business_context: Annotated[
+            dict[str, Any] | None, Field(description="Optional MSME operating context for interpreting a seasonal dip.")
+        ] = None,
+    ) -> dict[str, Any]:
+        """Compare a borrower's stated application fields against observed behaviour."""
+        try:
+            result = _contradiction_tool(
+                subject_pseudo_id=subject_pseudo_id, stated=stated, observed=observed, business_context=business_context
+            )
+        except ConsentError as e:
+            raise ToolError(str(e)) from e
+        return _result_to_dict(result)
+
     server.add_tool(retrieve_whatsapp_export, name="retrieve_whatsapp_export")
     server.add_tool(retrieve_invoice_extraction, name="retrieve_invoice_extraction")
     server.add_tool(retrieve_handwritten_ledger, name="retrieve_handwritten_ledger")
@@ -190,6 +257,9 @@ def create_server(*, consent_store: ConsentStore | None = None) -> MCPServer:
     server.add_tool(compute_sales_velocity, name="compute_sales_velocity")
     server.add_tool(compute_restock_activity, name="compute_restock_activity")
     server.add_tool(compute_customer_concentration, name="compute_customer_concentration")
+    server.add_tool(detect_fraud_ring, name="detect_fraud_ring")
+    server.add_tool(analyze_cascade_risk, name="analyze_cascade_risk")
+    server.add_tool(detect_contradiction, name="detect_contradiction")
 
     return server
 

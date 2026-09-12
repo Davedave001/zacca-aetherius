@@ -122,22 +122,30 @@ just tracks status, same as every other Build Phase here.*
   not-uploaded-yet empty state), redacted throughout, added to consent scope. See the
   plan doc for the full trace, including a real day-first/month-first date bug caught
   by actually running the pipeline.
-- [~] 6e. External tool packaging — [x] `Tool` wrappers for the 6d analytics
+- [x] 6e. External tool packaging — [x] `Tool` wrappers for the 6d analytics
   (`src/zacca_dcs/informal_commerce/tools.py`, 5 tests) and an MCP server
-  (`src/zacca_dcs/deployment/mcp/server.py`, new `mcp` extra, 6 tests) exposing all
-  four 6c connectors (consent-gated, same `ReadOnlyConnector.retrieve()` path) plus the
-  three analytics tools; caught and fixed a real bug where a bare `ConsentError` was
-  silently hidden by the MCP SDK's own crash-handling instead of reaching the calling
-  agent as an explained refusal. [x] `Tool` wrappers for the four 6c connectors
-  (`src/zacca_dcs/retrieval/connectors/informal_sources/tools.py`, 6 tests) and an
+  (`src/zacca_dcs/deployment/mcp/server.py`, new `mcp` extra) exposing all four 6c
+  connectors (consent-gated, same `ReadOnlyConnector.retrieve()` path) plus the three
+  analytics tools; caught and fixed a real bug where a bare `ConsentError` was silently
+  hidden by the MCP SDK's own crash-handling instead of reaching the calling agent as
+  an explained refusal. [x] `Tool` wrappers for the four 6c connectors
+  (`src/zacca_dcs/retrieval/connectors/informal_sources/tools.py`) and an
   OpenAI-style/generic-REST adapter unified into one `GET /v1/tools` +
   `POST /v1/tools/call` pair on the existing hosted API (`deployment/api/app.py`,
-  `deployment/tools_registry.py`, 8 tests) — `/v1/tools` is already the OpenAI
-  function-calling `tools=[...]` shape, so one endpoint pair serves both roles the plan
-  names separately, stated as a deliberate consolidation. [ ] wedge tools
-  (fraud_ring/cascade_risk/contradiction) not yet added to either external adapter —
-  see the plan doc for the full trace, including a narrow mypy finding documented
-  inline rather than silently suppressed.
+  `deployment/tools_registry.py`) — `/v1/tools` is already the OpenAI function-calling
+  `tools=[...]` shape, so one endpoint pair serves both roles the plan names
+  separately, stated as a deliberate consolidation. [x] wedge tools — `FraudRingTool`/
+  `CascadeRiskTool` (`wedges/fraud_ring/tools.py`, `wedges/cascade_risk/tools.py`, no
+  per-subject consent, matching the precedent the original `/v1/wedges/*` REST
+  endpoints already set for batch relationship data) and `ContradictionDetectionTool`
+  (`wedges/contradiction/tools.py`, a new consent-store-per-call wrapper alongside —
+  not a replacement for — `aetherius/tools.py`'s existing per-applicant
+  `ContradictionTool`), now on both adapters (ten tools total), closing the gap stated
+  when 6e's first pass shipped. `build_informal_commerce_registry()` renamed
+  `build_tool_registry()`. Full suite at 353 (up from 293 at the start of Build Phase
+  6); lint and mypy confirmed at their pre-existing baseline count throughout — see the
+  plan doc for the full trace, including a narrow mypy finding documented inline
+  rather than silently suppressed.
 - [ ] 6f. Embeddable widget packaging
 - [ ] 6g. UI refinements (confidence visual language, human-in-the-loop panel, one-click export, workflow notifications)
 

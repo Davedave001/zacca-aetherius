@@ -41,12 +41,12 @@ def granted_store(consent_store: ConsentStore) -> ConsentStore:
     consent_store.grant(
         "SUBJ1",
         lawful_basis="consent",
-        scope=["whatsapp_export", "invoice", "handwritten_ledger", "chama_ledger"],
+        scope=["whatsapp_export", "invoice", "handwritten_ledger", "chama_ledger", "contradiction"],
     )
     return consent_store
 
 
-def test_lists_all_seven_tools(consent_store: ConsentStore) -> None:
+def test_lists_all_ten_tools(consent_store: ConsentStore) -> None:
     server = create_server(consent_store=consent_store)
 
     async def run():
@@ -60,6 +60,9 @@ def test_lists_all_seven_tools(consent_store: ConsentStore) -> None:
             "compute_sales_velocity",
             "compute_restock_activity",
             "compute_customer_concentration",
+            "detect_fraud_ring",
+            "analyze_cascade_risk",
+            "detect_contradiction",
         }
         for tool in tools:
             assert tool.description  # every wrapper has a real, non-empty description
@@ -163,3 +166,74 @@ def test_analytics_tools_need_no_consent(consent_store: ConsentStore) -> None:
         assert concentration.structured_content["payload"]["distinct_customers"] == 2
 
     asyncio.run(run())
+
+
+def test_fraud_ring_tool_needs_no_consent_and_detects_a_ring(consent_store: ConsentStore) -> None:
+    """Closes the gap stated when 6e's first pass shipped: the wedge tools are now on
+    this server too. fraud_ring/cascade_risk enforce no per-subject consent gate,
+    matching the precedent deployment/api/app.py's original REST wedge endpoints
+    already set — a batch of relationship data the lender already owns, not a read
+    from an external raw source."""
+    server = create_server(consent_store=consent_store)  # nothing granted
+    apps = [
+        {
+            "application_id": f"A{i:04d}",
+            "applicant_pseudo_id": f"P{i:04d}",
+            "apply_date": "2026-08-01",
+            "device_id": f"dev-{i}",
+            "sim_hash": f"sim-{i}",
+            "requested_amount": 15_000.0,
+        }
+        for i in range(1, 6)
+    ]
+    signals = [{"application_id": a["application_id"], "signal_type": "device", "value_hash": "SHARED"} for a in apps]
+
+    async def run():
+        result = await server.call_tool("detect_fraud_ring", {"applications": apps, "signals": signals})
+        assert len(result.structured_content["payload"]["rings"]) == 1
+
+    asyncio.run(run())
+
+
+def test_cascade_risk_tool_needs_no_consent(consent_store: ConsentStore) -> None:
+    server = create_server(consent_store=consent_store)  # nothing granted
+    members = [{"member_id": "M1", "join_date": "2026-01-01", "sub_group": "route-8", "savings_balance": 1_000}]
+
+    async def run():
+        result = await server.call_tool("analyze_cascade_risk", {"members": members, "loans": [], "links": []})
+        assert "capital_readiness" in result.structured_content["payload"]
+
+    asyncio.run(run())
+
+
+def test_contradiction_tool_enforces_consent_and_returns_an_explained_error(
+    consent_store: ConsentStore, granted_store: ConsentStore
+) -> None:
+    stated = {"application_id": "A1", "stated_income_monthly": 180000.0, "stated_employer": ""}
+    observed = {
+        "application_id": "A1",
+        "mpesa_inflow_monthly": 60000.0,
+        "payroll_reference_present": True,
+        "counterparty_consistency": 0.9,
+    }
+
+    async def run_granted():
+        server = create_server(consent_store=granted_store)
+        result = await server.call_tool(
+            "detect_contradiction", {"subject_pseudo_id": "SUBJ1", "stated": stated, "observed": observed}
+        )
+        [flag] = result.structured_content["payload"]
+        assert flag["reason_code"] == "INCOME_GT_INFLOW"
+
+    asyncio.run(run_granted())
+
+    async def run_ungranted():
+        server = create_server(consent_store=consent_store)  # nothing granted
+        with pytest.raises(ToolError) as exc_info:
+            await server.call_tool(
+                "detect_contradiction", {"subject_pseudo_id": "NOBODY", "stated": stated, "observed": observed}
+            )
+        assert not isinstance(exc_info.value, UnexpectedToolError)
+        assert "no consent record on file" in str(exc_info.value)
+
+    asyncio.run(run_ungranted())

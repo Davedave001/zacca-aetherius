@@ -13,13 +13,16 @@ Requires the `api` extra: `pip install -e ".[api]"`. Importing this module does 
 require fastapi — only `create_app()` does — so the response builders below (and the
 rest of the package) stay usable without the extra installed.
 
-Build Phase 6e adds `/v1/tools` and `/v1/tools/call`: the SAME seven Informal Commerce
-Signal tools `deployment/mcp/server.py` exposes over MCP, reachable here over plain
-HTTP. `/v1/tools`'s response is already the OpenAI function-calling `tools=[...]`
-shape (`core.tools.ToolRegistry.specs()`) — deliberately serving BOTH halves of plan
-§4's remaining adapter list (an OpenAI-style function-calling schema, and a generic
-REST/webhook fallback) with one endpoint pair rather than building two functionally
-identical ones just to name-check each bullet separately.
+Build Phase 6e adds `/v1/tools` and `/v1/tools/call`: all ten agent-callable tools this
+codebase exposes externally (`deployment/tools_registry.build_tool_registry`) —
+the four informal-source connectors, the three informal-commerce analytics tools, and
+the three Build Phase 3 wedges (fraud_ring, cascade_risk, contradiction) — reachable
+here over plain HTTP, the same set `deployment/mcp/server.py` exposes over MCP.
+`/v1/tools`'s response is already the OpenAI function-calling `tools=[...]` shape
+(`core.tools.ToolRegistry.specs()`) — deliberately serving BOTH halves of plan §4's
+adapter list (an OpenAI-style function-calling schema, and a generic REST/webhook
+fallback) with one endpoint pair rather than building two functionally identical ones
+just to name-check each bullet separately.
 """
 
 from __future__ import annotations
@@ -30,7 +33,7 @@ from typing import Any
 from pydantic import BaseModel
 
 from zacca_dcs.audit.decision_graph import DecisionGraph
-from zacca_dcs.deployment.tools_registry import build_informal_commerce_registry
+from zacca_dcs.deployment.tools_registry import build_tool_registry
 from zacca_dcs.governance.consent import ConsentError
 from zacca_dcs.governance.consent_store import ConsentStore
 from zacca_dcs.portfolio_risk.macro import macro_adjusted_pd
@@ -213,7 +216,7 @@ def create_app(*, consent_store: ConsentStore | None = None):  # -> FastAPI
 
     # One registry per app instance (not per-request) — the same "adapter, not engine"
     # tools deployment/mcp/server.py exposes over MCP, here over plain HTTP.
-    tools_registry = build_informal_commerce_registry(consent_store or ConsentStore())
+    tools_registry = build_tool_registry(consent_store or ConsentStore())
 
     @app.get("/healthz")
     def healthz() -> dict[str, str]:
