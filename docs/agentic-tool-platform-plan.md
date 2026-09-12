@@ -200,9 +200,29 @@ Dependency-ordered; each item ships with its own test suite before being trusted
   `ReadOnlyConnector`/decision-graph path in `console_data.py` at all, so wiring that in
   is a bigger, separate change than "small and additive" called for here. Wired into
   `console_data.py` (`fraud_ring.agent_explained_groups`) and the Clusters tab today.
-- [ ] **6c. Informal-source connectors** (§3a) — staged individually, likely
-  WhatsApp-export first (highest MSME prevalence in the field study), then invoice,
-  handwritten ledger, chama ledger.
+- [~] **6c. Informal-source connectors** (§3a) — staged individually.
+  - [x] **WhatsApp export** (`retrieval/connectors/informal_sources/whatsapp_export.py`)
+    — parses both real WhatsApp export line formats (iOS bracketed, Android
+    dash-separated), folding an unrecognised line into the previous message as a
+    continuation (exactly how WhatsApp itself wraps a multi-line message) rather than
+    dropping or misparsing it. `extract_transactions()` then classifies amount-bearing
+    messages by transparent keyword match ("order"/"payment"/"mention" — never an
+    opaque NLP judgement), always returning `matched_keywords` so the classification is
+    reconstructable. PII discipline: sender identifiers are personal by construction, so
+    every record names the field `sender_name` specifically to trigger
+    `governance.pii.redact()`'s existing field-name heuristic automatically — and
+    because that redaction hashes deterministically, the same real sender collapses to
+    the same token across messages, so a future 6d repeat-customer tool can still count
+    distinct senders without ever seeing a real name (verified directly, not assumed).
+    Confidence is the same binary "found" signal `MacroIndicatorsConnector` already
+    uses — no fabricated precision about how *well* something parsed. 15 new tests, full
+    suite at 246. **Deliberately not yet wired into `console_data.py`/the console UI**:
+    a bare parsed-message dump isn't the finished, demonstrable feature this codebase's
+    own UI-wiring convention calls for — that lands once a 6d tool (sales velocity,
+    turnover) actually consumes this connector's output.
+  - [ ] Invoice extractor
+  - [ ] Handwritten ledger
+  - [ ] Chama ledger
 - [ ] **6d. Remaining Informal Commerce Signal tools** (sales velocity, stock movement,
   repeat-customer/concentration, sales turnover extraction, chama contribution
   consistency) — depend on 6c's parsed data being available.

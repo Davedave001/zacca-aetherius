@@ -105,7 +105,9 @@ just tracks status, same as every other Build Phase here.*
   other wedge. `source` defaults to `"unknown"`, so every existing caller and test is
   unaffected. Wired into `console_data.py` (`fraud_ring.agent_explained_groups` in the
   API response) and the Clusters tab. 6 new tests, full suite at 231.
-- [ ] 6c. Informal-source connectors (WhatsApp export, invoice, handwritten ledger, chama ledger)
+- [~] 6c. Informal-source connectors — [x] WhatsApp export
+  (`retrieval/connectors/informal_sources/whatsapp_export.py`, 15 tests, not yet wired
+  into the console — see the plan doc), [ ] invoice, [ ] handwritten ledger, [ ] chama ledger
 - [ ] 6d. Remaining Informal Commerce Signal tools (sales velocity, stock movement, repeat-customer/concentration, turnover extraction, chama contribution consistency)
 - [ ] 6e. External tool packaging (MCP server, then OpenAI-style function-calling adapter)
 - [ ] 6f. Embeddable widget packaging
