@@ -253,7 +253,27 @@ Dependency-ordered; each item ships with its own test suite before being trusted
     dedicated field the way `sender_name`/`vendor_name` do, so it isn't caught by
     redaction — the same acknowledged content-scan gap `whatsapp_export.py`'s message
     text already carries, not a new one. 17 new tests, full suite at 276.
-  - [ ] Chama ledger
+  - [x] **Chama/SACCO ledger** (`retrieval/connectors/informal_sources/chama_ledger.py`)
+    — structurally different from the other three: a GROUP record (multiple members
+    across multiple meetings), not one person's transactions. Supports both real input
+    shapes (a CSV export, a treasurer's free-text `Meeting: <date>` block), freely
+    mixed. Deliberately goes one step further than the other informal-source
+    connectors: it computes per-member contribution consistency directly rather than
+    stopping at parsing, since the plan's own tool table (§3) names "contribution
+    consistency" as ONE tool for this source, not a separate parse-then-analyse pair —
+    the aggregate (attended / total meetings) is exactly as transparent and low-risk as
+    the counts `MpesaHistoryConnector` already returns directly. Verified directly with
+    a dedicated test that a member simply MISSING from a meeting's records (no explicit
+    "absent" line) is scored identically to one explicitly marked absent — both mean
+    they didn't contribute that round, and the group's total meeting count comes from
+    every member's dates combined, not just one member's own records. Same
+    deterministic-redaction property already verified for `whatsapp_export.py`
+    (`member_name` collapses to the same token across meetings, so consistency counting
+    survives redaction with no bespoke pseudonymiser). 17 new tests, full suite at 293.
+    **Build Phase 6c is now complete** — all four informal-source connectors (WhatsApp,
+    invoice, handwritten ledger, chama ledger) are built and tested; none are yet wired
+    into `console_data.py`/the console UI, stated plainly throughout this section — that
+    lands with 6d's analytics tools.
 - [ ] **6d. Remaining Informal Commerce Signal tools** (sales velocity, stock movement,
   repeat-customer/concentration, sales turnover extraction, chama contribution
   consistency) — depend on 6c's parsed data being available.

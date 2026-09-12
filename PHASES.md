@@ -105,13 +105,14 @@ just tracks status, same as every other Build Phase here.*
   other wedge. `source` defaults to `"unknown"`, so every existing caller and test is
   unaffected. Wired into `console_data.py` (`fraud_ring.agent_explained_groups` in the
   API response) and the Clusters tab. 6 new tests, full suite at 231.
-- [~] 6c. Informal-source connectors — [x] WhatsApp export
-  (`retrieval/connectors/informal_sources/whatsapp_export.py`, 15 tests, not yet wired
-  into the console — see the plan doc), [x] invoice extractor
-  (`retrieval/connectors/informal_sources/invoice_extractor.py`, 13 tests, also not yet
-  wired — see the plan doc), [x] handwritten ledger
-  (`retrieval/connectors/informal_sources/handwritten_ledger.py`, 17 tests, also not yet
-  wired — see the plan doc), [ ] chama ledger
+- [x] 6c. Informal-source connectors — **complete**: [x] WhatsApp export
+  (`retrieval/connectors/informal_sources/whatsapp_export.py`, 15 tests), [x] invoice
+  extractor (`.../invoice_extractor.py`, 13 tests), [x] handwritten ledger
+  (`.../handwritten_ledger.py`, 17 tests), [x] chama/SACCO ledger
+  (`.../chama_ledger.py`, 17 tests — also computes per-member consistency directly,
+  unlike the other three parser-only connectors, per the plan's own tool table). 293
+  tests passing overall. None of the four are yet wired into `console_data.py`/the
+  console UI — stated plainly in the plan doc; that lands with 6d's analytics tools.
 - [ ] 6d. Remaining Informal Commerce Signal tools (sales velocity, stock movement, repeat-customer/concentration, turnover extraction, chama contribution consistency)
 - [ ] 6e. External tool packaging (MCP server, then OpenAI-style function-calling adapter)
 - [ ] 6f. Embeddable widget packaging
