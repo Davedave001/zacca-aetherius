@@ -1002,7 +1002,10 @@ def _notify_escalation_if_configured(record: dict[str, Any]) -> None:
         return
     platform = os.environ.get("ZACCA_NOTIFICATION_PLATFORM", "generic")
     console_base_url = os.environ.get("ZACCA_CONSOLE_BASE_URL", "")
-    deep_link = f"{console_base_url}#contradictions" if console_base_url else None
+    # The Underwriter Decision panel now lives in the Chief Underwriter bot's own
+    # thread (the console's bot-roster redesign), not the old Contradictions tab —
+    # the deep link has to point at wherever the decision UI actually is.
+    deep_link = f"{console_base_url}#chief-underwriter" if console_base_url else None
 
     text = "A Zacca case was escalated for review."
     if record.get("notes"):
